@@ -45,8 +45,8 @@ This document specifies the coordinate conventions, mathematical deformation pip
    with default `y_cut = -36 mm`, `b_y = 17 mm`, `z_cut = -12 mm`, `b_z = 26 mm`. Because the gate depends strictly on head-local 3D geometry rather than semantic labels, upper-forehead `PART_SKIN` splats near the hairline stay locked during eye blinks while the brow stays 100% live.
 2. **4-Joint FK + LBS (`GNMRig.forward`):**
    Evaluates exact differentiable Rodrigues rotations (`rodrigues` / `so3_log`) over the 4-joint chain `[-1, 0, 1, 1]` (`neck`, `head`, `left_eye`, `right_eye`) with conjugate `(2,)` or independent `(2, 2)` eye gaze angles.
-3. **Rigid SE(3) dental arches (`rigidify_arch`):**
-   Projects both `upper_teeth_and_gums` and `lower_teeth_and_gums` onto their closest proper rigid motion ($\det(R) = +1$) via branchless scaled Higham Newton-Schulz polar decomposition (`polar_decompose_3x3`, zero `cuSOLVER` calls → CUDAGraph-safe).
+3. **Rigid SE(3) dental arches (`rigidify_arch` & `ExpressionResponse`):**
+   Pins `upper_teeth_and_gums` (maxilla) strictly rigidly to `V_rest + bounded_offset` (eliminating graph-smoothing gum drift) and projects `lower_teeth_and_gums` (mandible) onto its closest proper rigid motion ($\det(R) = +1$) via branchless scaled Higham Newton-Schulz polar decomposition (`polar_decompose_3x3`, zero `cuSOLVER` calls → CUDAGraph-safe) with an exact-zero-at-neutral $C^\infty$ overbite ceiling.
 4. **Two-sphere corneal-bulge eyelid sliding & `5×19` `sticky_lips`:**
    Uses the official Apache-2.0 `google/GNM` anatomical eyeball markers (`SCLERA_SIDE_INDICES`, `CORNEAL_APEX_INDEX`, `LIMBUS_POINT_INDEX`) to compute the continuous sclera-plus-corneal-bulge surface radius and prevent lid/eyeball interpenetration (`eyeball_collision_loss`, smooth `slide_lids`), paired with the `5×19` interior lip-contact grids (`sticky_lips_loss`, `sticky_lips_seal`).
 5. **Closed-form 2D surface polar decomposition (`surface_polar_factors`):**
@@ -77,7 +77,7 @@ This document specifies the coordinate conventions, mathematical deformation pip
 `gaussian-head verify` fails closed (`exit 2`) unless every contract gate passes:
 
 1. **Uncropped full-head multi-camera sweeps:** At least one frontal (`0°`) and two oblique (`-30°`, `+30°`) fixed cameras keeping crown, hairline, ears, and neck inside the frame.
-2. **Part-label-independent cranial-band motion gate (`audit_anatomical_band_motion`):** Evaluates max and p99 3D displacement (`mm`) and projected pixel displacement (`px`) across **every** splat inside the geometric cranial/hairline band regardless of `part_id` (default limits: `<= 0.10 mm` and `<= 0.25 px` under full eye blink).
+2. **Part-label-independent cranial-band motion gates (`audit_anatomical_band_motion`):** Evaluates max and p99 3D displacement (`mm`) and projected pixel displacement (`px`) across **every** splat inside the geometric cranial/hairline band regardless of `part_id` for BOTH pure eye blink (`cranial_blink_band`) AND blink on top of raised brows (`raised_brow_blink_band`; default limits: `<= 0.10 mm` and `<= 0.25 px`).
 3. **Dental-arch SE(3) rigidity gate (`audit_arch_rigidity`):** Measures max non-rigid Procrustes residual (`mm`) across teeth + gums under wide jaw opening (default limit: `<= 0.05 mm`).
 4. **Rendered uncropped `6×` difference plates (`verify --render`):** Renders actual frontal & oblique rest/blink/jaw PNGs plus `6×` amplified rest-vs-peak difference strips (`reports/verify_plates/`) and writes a machine-readable `reports/verify_receipt.json`.
 

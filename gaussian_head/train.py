@@ -412,6 +412,16 @@ def calibrate_controls(
             if rig.eye_rims
             else np.empty(0, dtype=np.int64)
         )
+        brow_idx = np.unique(
+            np.concatenate(
+                [
+                    np.flatnonzero(rig.G[g])
+                    for g in ("left_brow_region", "middle_brow_region", "right_brow_region")
+                    if g in rig.G
+                ]
+                or [np.empty(0, dtype=np.int64)]
+            )
+        )
         for ch, oxr_keys in mapping.items():
             vec = np.zeros(expr_dim, dtype=np.float32)
             for ok in oxr_keys:
@@ -419,7 +429,19 @@ def calibrate_controls(
                     vec += O[name_to_i[ok]]
             if ch in ("brow_in", "brow_out", "frown") and len(rim_idx) > 0:
                 vec = shield_subspace(vec, B_up, rim_idx, flex=0.03)
+            if ch in ("wide_l", "wide_r") and len(brow_idx) > 0:
+                vec = shield_subspace(vec, B_up, brow_idx, flex=0.014)
             actions[ch] = vec
+        if "blink_l" in actions and "blink_r" in actions:
+            actions["blink"] = actions["blink_l"] + actions["blink_r"]
+        if "wide_l" in actions and "wide_r" in actions:
+            actions["wide"] = actions["wide_l"] + actions["wide_r"]
+        if "squint_l" in actions and "squint_r" in actions:
+            actions["squint"] = actions["squint_l"] + actions["squint_r"]
+        if "brow_in" in actions and "brow_out" in actions:
+            actions["brow"] = 0.5 * (actions["brow_in"] + actions["brow_out"])
+        if "smile_l" in actions and "smile_r" in actions:
+            actions["smile"] = actions["smile_l"] + actions["smile_r"]
     else:
         # Generic principal-axis fallback when running on synthetic rigs without OpenXR-68.
         eye_n = min(3, expr_dim)

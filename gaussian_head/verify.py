@@ -235,13 +235,21 @@ def audit_model_invariants(
     blink_expr: torch.Tensor | np.ndarray,
     jaw_expr: torch.Tensor | np.ndarray,
     *,
+    brow_expr: torch.Tensor | np.ndarray | None = None,
     response: ExpressionResponse | None = None,
     camera_yaws_deg: tuple[float, ...] = DEFAULT_VERIFICATION_YAWS,
     max_cranial_blink_mm: float = 0.10,
     max_cranial_blink_px: float = 0.25,
     max_dental_nonrigid_mm: float = 0.05,
 ) -> dict[str, Any]:
-    """Run full anti-blindfold geometric audits on a loaded PyTorch VolumetricGaussianHead."""
+    """Run full anti-blindfold geometric audits on a loaded PyTorch VolumetricGaussianHead.
+
+    Checks:
+    1. Pure blink from neutral over all splats in the geometric cranial/hairline band.
+    2. Raised-brow + blink decoupling (verifies blinking on top of a held brow lift does
+       not leak motion into the geometric hairline band).
+    3. Upper & lower dental-arch SE(3) rigidity under jaw opening.
+    """
     dev = head.x.device
     zero = torch.zeros(head.rig.expr_dim, dtype=torch.float32, device=dev)
     g0 = torch.zeros(2, dtype=torch.float32, device=dev)
@@ -249,19 +257,37 @@ def audit_model_invariants(
     W0_t = torch.as_tensor(W0, dtype=torch.float32, device=dev)
     e_blink = torch.as_tensor(blink_expr, dtype=torch.float32, device=dev)
     e_jaw = torch.as_tensor(jaw_expr, dtype=torch.float32, device=dev)
-
-    if response is not None:
-        rest, _ = response.forward_field(zero, g0, W0_t)
-        blink, _ = response.forward_field(e_blink, g0, W0_t)
-        jaw, _ = response.forward_field(e_jaw, g0, W0_t)
+    if brow_expr is not None:
+        e_brow = torch.as_tensor(brow_expr, dtype=torch.float32, device=dev)
     else:
-        rest = head.forward_field(zero, g0, W0_t)
-        blink = head.forward_field(e_blink, g0, W0_t)
-        jaw = head.forward_field(e_jaw, g0, W0_t)
+        e_brow = torch.zeros(head.rig.expr_dim, dtype=torch.float32, device=dev)
+        if head.rig.expr_dim > 1:
+            e_brow[1] = 0.9
+
+    def _eval(e_vec: torch.Tensor) -> Any:
+        if response is not None:
+            return response.forward_field(e_vec, g0, W0_t)[0]
+        return head.forward_field(e_vec, g0, W0_t)
+
+    rest = _eval(zero)
+    blink = _eval(e_blink)
+    jaw = _eval(e_jaw)
+    brow = _eval(e_brow)
+    brow_blink = _eval(e_brow + e_blink)
 
     cranial = audit_anatomical_band_motion(
         rest.positions,
         blink.positions,
+        head.part_id,
+        forehead_cutoff_y_mm=head.rig.forehead_cutoff_y_mm,
+        cranial_cutoff_z_mm=head.rig.cranial_cutoff_z_mm,
+        camera_yaws_deg=camera_yaws_deg,
+        max_disp_mm_limit=max_cranial_blink_mm,
+        max_disp_px_limit=max_cranial_blink_px,
+    )
+    raised_brow_blink = audit_anatomical_band_motion(
+        brow.positions,
+        brow_blink.positions,
         head.part_id,
         forehead_cutoff_y_mm=head.rig.forehead_cutoff_y_mm,
         cranial_cutoff_z_mm=head.rig.cranial_cutoff_z_mm,
@@ -279,9 +305,15 @@ def audit_model_invariants(
         "format": VERIFY_FORMAT,
         "camera_yaws_deg": list(camera_yaws_deg),
         "cranial_blink_band": cranial.to_dict(),
+        "raised_brow_blink_band": raised_brow_blink.to_dict(),
         "upper_teeth_rigidity": upper_teeth,
         "lower_teeth_rigidity": lower_teeth,
-        "passed": bool(cranial.passed and upper_teeth["passed"] and lower_teeth["passed"]),
+        "passed": bool(
+            cranial.passed
+            and raised_brow_blink.passed
+            and upper_teeth["passed"]
+            and lower_teeth["passed"]
+        ),
     }
 
 
@@ -404,16 +436,21 @@ def verify_project(
         if ctrl is not None:
             e_blink, _ = ctrl.evaluate({"blink": 1.0})
             e_jaw, _ = ctrl.evaluate({"jaw": 0.9})
+            e_brow, _ = ctrl.evaluate({"brow": 0.9})
         else:
             e_blink = np.zeros(head.rig.expr_dim, dtype=np.float32)
             e_blink[0] = 1.0
             e_jaw = np.zeros(head.rig.expr_dim, dtype=np.float32)
             e_jaw[min(3, head.rig.expr_dim - 1)] = 1.0
+            e_brow = np.zeros(head.rig.expr_dim, dtype=np.float32)
+            if head.rig.expr_dim > 1:
+                e_brow[1] = 0.9
 
         geometric_audit = audit_model_invariants(
             head,
             e_blink,
             e_jaw,
+            brow_expr=e_brow,
             response=response,
             camera_yaws_deg=yaws,
             max_cranial_blink_mm=float(verify_cfg.get("max_cranial_blink_mm", 0.10)),
@@ -421,6 +458,9 @@ def verify_project(
             max_dental_nonrigid_mm=float(verify_cfg.get("max_dental_nonrigid_mm", 0.05)),
         )
         checks["cranial_blink_band_gate"] = bool(geometric_audit["cranial_blink_band"]["passed"])
+        checks["raised_brow_blink_band_gate"] = bool(
+            geometric_audit["raised_brow_blink_band"]["passed"]
+        )
         checks["dental_rigidity_gate"] = bool(
             geometric_audit["upper_teeth_rigidity"]["passed"]
             and geometric_audit["lower_teeth_rigidity"]["passed"]

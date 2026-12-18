@@ -19,23 +19,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from PIL import Image
-import torch
 
-from .rig import (
-    GNMRig,
-    PART_EYE_INNER,
-    PART_HAIR,
-    PART_LIP_LOWER,
-    PART_LIP_UPPER,
-    PART_SKIN,
-    PART_TEETH_LOWER,
-    PART_TEETH_UPPER,
-    rodrigues,
-)
+if TYPE_CHECKING:
+    import torch
+    from .rig import GNMRig
 
 CAPTURE_FORMAT = "gaussian-head.capture/1"
 KIND_NEUTRAL = 0
@@ -99,12 +90,16 @@ class CaptureDataset:
             return np.asarray(im.convert("RGB"), dtype=np.uint8)
 
     def get_image_tensor(self, index: int, device: torch.device) -> torch.Tensor:
+        import torch
+
         img = self.get_image_u8(index)
         return torch.as_tensor(img, dtype=torch.float32, device=device) / 255.0
 
     def get_camera_tensors(
         self, index: int, device: torch.device
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        import torch
+
         return (
             torch.as_tensor(self.W[index], dtype=torch.float32, device=device),
             torch.as_tensor(self.K[index], dtype=torch.float32, device=device),
@@ -113,6 +108,8 @@ class CaptureDataset:
     def get_pose_tensors(
         self, index: int, device: torch.device
     ) -> tuple[torch.Tensor, torch.Tensor]:
+        import torch
+
         return (
             torch.as_tensor(self.expr[index], dtype=torch.float32, device=device),
             torch.as_tensor(self.gaze_deg[index], dtype=torch.float32, device=device),
@@ -212,6 +209,18 @@ def load_capture(capture_dir: Path, *, expr_dim: int = 383) -> CaptureDataset:
 
 def make_synthetic_rig(device: str | torch.device = "cpu") -> GNMRig:
     """Build a small deterministic synthetic GNM-compatible head rig for CPU/CI tests."""
+    import torch
+    from .rig import (
+        GNMRig,
+        PART_EYE_INNER,
+        PART_HAIR,
+        PART_LIP_LOWER,
+        PART_LIP_UPPER,
+        PART_SKIN,
+        PART_TEETH_LOWER,
+        PART_TEETH_UPPER,
+        rodrigues,
+    )
     V_rest = np.array(
         [
             # 0..2: Upper forehead / hairline skin (y = -52..-46, z = -30) -> cranial gate == 0
@@ -375,6 +384,7 @@ def create_synthetic_capture(
     n_dynamic: int = 6,
 ) -> dict[str, Any]:
     """Generate a tiny runnable synthetic capture dataset + rig for end-to-end testing."""
+    import torch
     from .model import VolumetricGaussianHead, rasterize_gaussians
     from .verify import make_pinhole_camera
 
@@ -509,6 +519,22 @@ def load_rig_from_capture_or_gnm(
     device: str | torch.device = "cpu",
 ) -> GNMRig:
     """Load either an official google/GNM v4 rig or a capture's bundled synthetic rig."""
+    from .rig import GNMRig
+    # Auto-resolve fitted subject_basis.npz and openxr68_to_gnm383.npz from capture.json if present.
+    if capture_dir is not None:
+        cap_root = Path(capture_dir).resolve()
+        meta_path = cap_root / "capture.json"
+        if meta_path.is_file():
+            meta = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+            if subject_basis is None and meta.get("subject_basis_file"):
+                cand = cap_root / meta["subject_basis_file"]
+                if cand.is_file():
+                    subject_basis = cand
+            if openxr_npz is None and meta.get("openxr_file"):
+                cand = cap_root / meta["openxr_file"]
+                if cand.is_file():
+                    openxr_npz = cand
+
     if gnm_model is not None and Path(gnm_model).is_file():
         return GNMRig.from_gnm_npz(
             Path(gnm_model),

@@ -306,6 +306,7 @@ def test_full_end_to_end_pipeline_and_cli(tmp_path: Path) -> None:
     v_res = _run_cli(["verify", str(proj_dir), "--render", "--resolution", "32", "--device", "cpu"])
     assert v_res["passed"] is True
     assert v_res["checks"]["cranial_blink_band_gate"] is True
+    assert v_res["checks"]["raised_brow_blink_band_gate"] is True
     assert v_res["checks"]["dental_rigidity_gate"] is True
     plates = v_res["plates"]
     assert len(plates) == 2  # blink + jaw (each 3 yaws wide x 3 rows [rest, peak, 6x diff])

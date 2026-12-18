@@ -81,15 +81,25 @@ gaussian-head init ./my-head --name "Head Study 01" --gnm-model ~/.cache/gnm/mod
 
 ## 3. Recommended Training Recipe for Real Captures
 
-### Step 1 — Fit `google/GNM` v4 Expression & Gaze Tracks
+### Step 1 — Fit `google/GNM` v4 Expression, Identity & Gaze Tracks
 
 ```powershell
-# Preferred on real human video/multi-view captures (requires google/GNM + JAX):
-gaussian-head fit ./my-head --capture ./my-capture --backend gnm-v4 --steps 600
+# Preferred on real human multi-view / performance captures (requires google/GNM + JAX):
+# Uses official EDGE_XXS SlidingWindowDetector + LandmarkTracker box cascade
+# -> DenseLandmarksProcessor(VIT_LARGE, refinement_steps=1..2)
+# -> OutOfFrameWeightsProcessor(normalize=True) + median-preserved eyelid_keepabove/eyes/teeth/lip/brow weights
+# -> GMRProcessor(VIT_LARGE, max_identity_rms=1.5) + 2-stage presets.video_preset() FirstOrderFitter
+# (all 17 official face_losses, ChunkSampler with steps_per_chunk=steps) + OpenXRConversion v4 + subject_basis.npz:
+gaussian-head fit ./my-head --capture ./my-capture --backend gnm-v4 --landmark-preset VIT_LARGE --refinement-steps 1 --steps 650
+
+# Uncalibrated monocular video (adds IntrinsicsFromImageSizeProcessor + GNMPnPInitializer):
+gaussian-head fit ./my-head --capture ./my-capture --backend gnm-v4 --no-calibrated-cameras --steps 650
 
 # Zero-JAX PyTorch sequence/multi-view fitter (works with any GNMRig + landmarks):
 gaussian-head fit ./my-head --capture ./my-capture --backend torch --steps 200 --device cuda
 ```
+
+When `--backend gnm-v4` finishes, it writes `gnm_v4_fits.npz` (with `expr`, `gaze_deg`, `identity`, `openxr68`), `openxr68_to_gnm383.npz`, and capture-mm `subject_basis.npz`, and registers all three in `capture.json` so `train-canonical` automatically starts from the fitted subject identity mesh.
 
 ### Step 2 — Stage 1 Canonical Volumetric 3DGS (`train-canonical`)
 
@@ -148,7 +158,7 @@ gaussian-head studio ./my-head \
 
 | Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Hairline or upper forehead moves on eye blink | Cranial cutoff too high (`forehead_cutoff_y_mm`) or capture coordinates inverted | Verify head-local capture mm (`+Y` down, eyes near `y ≈ 0 mm`, forehead `< -36 mm`); inspect `reports/verify_plates/diff_blink_yaw0_x6.png`. |
+| Hairline or upper forehead moves on eye blink | Cranial cutoff too high (`forehead_cutoff_y_mm`) or capture coordinates inverted | Verify head-local capture mm (`+Y` down, eyes near `y ≈ 0 mm`, forehead `< -36 mm`); inspect `reports/verify_plates/verify_blink_uncropped_6x.png`. |
 | Teeth stretch or skew during jaw open | `upper_teeth_and_gums` / `lower_teeth_and_gums` masks missing | Load official `gnm_head.npz` vertex groups and confirm `dental_rigid_kabsch = true` in `gaussian_head.json`. |
 | Blurry or distorted iris at oblique angles | `CornealLens` disabled or eye splats misclassified as `PART_SKIN` | Ensure eyeball triangles map to `PART_EYE_INNER` and enable `--with-cornea`. |
 | High-frequency skin pores swim during smiles | Tangential skin residuals unlocked | Keep `lock_skin_tangents = True` (default) in Stage 2. |

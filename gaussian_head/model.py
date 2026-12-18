@@ -1,6 +1,6 @@
 """Differentiable PyTorch Volumetric 3DGS Head, Expression Response, Optics, and Rasterizer.
 
-Faithfully consolidates the complete RD12 + RD13 volumetric 3DGS architecture:
+Unified volumetric 3DGS head architecture:
 1. `VolumetricGaussianHead(nn.Module)`:
    - Full 3D volumetric Gaussians (nonzero 3rd axis, never flat 2D surfels) bound to `GNMRig`
      triangles with degree-3 Spherical Harmonics, full 3x3 covariance transport
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import importlib
+import math
 import os
 from pathlib import Path
 import sys
@@ -891,7 +892,7 @@ def _vertex_neighborhood(V_count: int, F_np: np.ndarray, device: torch.device) -
 
 
 class ExpressionResponse(nn.Module):
-    """Stage 2/3 Articulated Volumetric 3DGS Expression Response (RD13 unified architecture).
+    """Stage 2/3 Articulated Volumetric 3DGS Expression Response.
 
     Combines:
     - 4 exact-zero-at-neutral regional expression charts (L orbit, R orbit, midface, oral)
@@ -988,6 +989,18 @@ class ExpressionResponse(nn.Module):
             in_dim = (sl.stop - sl.start) + 3 * len(sel)
             self.branches.append(_RegionBranch(rest_w[:, i], rest_v[:, i], in_dim, rank, dev))
 
+        enamel_idx = ((p == PART_TEETH_UPPER) | (p == PART_TEETH_LOWER)).nonzero().flatten()
+        self.register_buffer("enamel_idx", enamel_idx)
+        self.register_buffer(
+            "enamel_scale",
+            torch.where((p[enamel_idx] == PART_TEETH_LOWER)[:, None], 1.0, 0.7)
+            if len(enamel_idx) > 0
+            else torch.empty((0, 1), dtype=torch.float32, device=dev),
+        )
+        # Exact-zero-at-init bounded maxilla anchor & canonical rigid enamel tone.
+        self.maxilla_offset = nn.Parameter(torch.zeros(3, dtype=torch.float32, device=dev))
+        self.enamel_tone = nn.Parameter(torch.zeros((len(enamel_idx), 9), dtype=torch.float32, device=dev))
+
         self.lens = (
             CornealLens(r, head.eye_right_idx, head.eye_left_idx, X)
             if with_cornea and (len(head.eye_right_idx) + len(head.eye_left_idx) > 0)
@@ -1026,11 +1039,13 @@ class ExpressionResponse(nn.Module):
             dv = torch.lerp(dv, mean, 0.43)
 
         V = V0 + dv
-        # Preserve exact rigid SE(3) dental arches after residual vertex field.
+        # Pin maxilla strictly rigidly to rest + bounded rigid offset (prevents smoothing gum drift)
+        # and project mandible onto closest rigid SE(3) with overbite guard.
         if len(r.upper_teeth_idx) >= 3:
-            V = self._rigidify(V, r.upper_teeth_idx)
+            maxilla_shift = 2.0 * torch.tanh(self.maxilla_offset)
+            V = V.index_copy(0, r.upper_teeth_idx, r.V_rest[r.upper_teeth_idx] + maxilla_shift[None, :])
         if len(r.lower_teeth_idx) >= 3:
-            V = self._rigidify(V, r.lower_teeth_idx)
+            V = self._rigidify(V, r.lower_teeth_idx, prevent_overbite=True)
 
         delta = torch.tanh(delta) * self.head.cranial_gate[:, None]
         local_disp = delta[:, :3] * self.detail_scale[:, :3]
@@ -1045,15 +1060,34 @@ class ExpressionResponse(nn.Module):
         dc = delta[:, 9:10] * torch.where(self.detail_scale[:, 9:10] > 0.2, 0.32, 0.235)
         dc = dc + delta[:, 10:11] * self.detail_scale[:, 10:11] * self.warmth
 
+        # Canonical pose-independent enamel correction (exact zero at init, zero swimming).
+        enamel_reg = e.new_zeros(())
+        if len(self.enamel_idx) > 0:
+            ei = self.enamel_idx
+            tooth = torch.tanh(self.enamel_tone)
+            disp = disp.index_add(0, ei, tooth[:, :3] * (0.85 * self.enamel_scale))
+            ds = ds.index_add(0, ei, 0.39 * tooth[:, 3:6])
+            dlogit = dlogit.index_add(0, ei, tooth[:, 6] * 4.1)
+            dc = dc.index_add(0, ei, 0.57 * tooth[:, 7:8] + 0.095 * tooth[:, 8:9] * self.warmth)
+            enamel_reg = 0.0019 * tooth.square().mean() + 0.0005 * self.maxilla_offset.square().mean()
+
         bend = (mean - dv).square().sum(dim=-1).mean()
-        reg = reg + 0.0016 * dv.square().mean() + 0.041 * bend + 0.003 * delta.square().mean()
+        reg = reg + 0.0016 * dv.square().mean() + 0.041 * bend + 0.003 * delta.square().mean() + enamel_reg
         return V, (disp, dr, ds, dlogit, dc), reg
 
-    def _rigidify(self, V: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
+    def _rigidify(self, V: torch.Tensor, idx: torch.Tensor, *, prevent_overbite: bool = False) -> torch.Tensor:
         ref = self.head.rig.V_rest[idx]
         cur = V[idx]
         ref_c = ref.mean(dim=0)
         cur_c = cur.mean(dim=0)
+        if prevent_overbite:
+            # Smooth C-infinity overbite ceiling: exact 0.000 mm shift at neutral (dy=0),
+            # near-identity for jaw opening (dy>0), clamps illegal upward penetration (dy < -0.5 mm).
+            # Precompute softplus(-0.5, beta=12) as a Python scalar so CUDA Graph capture never does H2D.
+            dy = cur_c[1] - ref_c[1]
+            c0 = math.log1p(math.exp(-6.0)) / 12.0
+            safe_dy = dy + F.softplus(-dy - 0.5, beta=12.0) - c0
+            cur_c = torch.stack([cur_c[0], ref_c[1] + safe_dy, cur_c[2]])
         R, _ = polar_decompose_3x3(((cur - cur_c).T @ (ref - ref_c)).unsqueeze(0), assume_proper=True)
         return V.index_copy(0, idx, (ref - ref_c) @ R[0].T + cur_c)
 
@@ -1111,7 +1145,10 @@ class ExpressionResponse(nn.Module):
             ([b.offset for b in self.branches], 0.0020),
             ([b.detail for b in self.branches], 0.0031),
             ([p for b in self.branches for p in b.mapper.parameters()], 0.0010),
+            ([self.maxilla_offset], 0.0015),
         ]
+        if len(self.enamel_idx) > 0:
+            groups.append(([self.enamel_tone], 0.012))
         if self.lens is not None:
             groups.extend(self.lens.param_groups())
         if self.finish is not None:

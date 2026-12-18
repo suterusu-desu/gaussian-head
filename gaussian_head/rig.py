@@ -895,7 +895,7 @@ class GNMRig(nn.Module):
 
     def eyeball_collision_loss(self, V_world: torch.Tensor, clearance_mm: float = 0.50) -> torch.Tensor:
         """Official google/GNM eyeball-eyelid non-intersection loss (mm^2) on eyelid_keepabove."""
-        loss = V_world.new_tensor(0.0)
+        loss = V_world.new_zeros(())
         if not self.has_gnm_eye_markers:
             return loss
         for side in ("right", "left"):
@@ -909,7 +909,7 @@ class GNMRig(nn.Module):
     def sticky_lips_loss(self, V_world: torch.Tensor, gap_mm: float = 1.5) -> torch.Tensor:
         """Official google/GNM 5x19 bidirectional sticky_lips cosine ramp penalty."""
         if len(self.sticky_up) == 0:
-            return V_world.new_tensor(0.0)
+            return V_world.new_zeros(())
         up = V_world[self.sticky_up]
         lo = V_world[self.sticky_lo]
         d_mat = torch.cdist(up, lo)

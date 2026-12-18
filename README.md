@@ -40,9 +40,9 @@ Most open 3DGS head prototypes fail on the same five artifacts: flat 2D surfels 
 1. **Volumetric 3D Gaussians with full 3×3 covariance transport:** Transports full 3D volumetric covariances ($L = (J_b R) \operatorname{diag}(s)$, $\Sigma = L L^\top$, nonzero 3rd axis — never flat 2D surfels) using closed-form 2D surface polar decomposition with a smooth repeated-eigenvalue guard, $C^\infty$ softplus singular-stretch bounds (`[0.48, 2.05]`), and non-cross-seam same-part JBS neighborhood blending.
 2. **Full `google/GNM` v4 anatomical deformation:** 4-joint Forward Kinematics + Linear Blend Skinning (`neck`, `head`, `left_eye`, `right_eye` with conjugate or independent gaze), all 13 anatomical part IDs, official Apache-2.0 GNM v4 fitter vertex groups, two-sphere sclera + corneal-bulge eyelid sliding, `5×19` bidirectional `sticky_lips` contact sealing, and calibrated 68-OpenXR blendshape routing with a $C^1$ dental-arch lip non-penetration barrier (`0.000 mm` shift at neutral).
 3. **Continuous cranial/forehead lock (zero hairline blink jump):** Attenuates upper-face expression modes (`[0:200]`) continuously in head-local coordinates above the brow band, independent of `part_id` or hockey-mask seams, while locking `PART_HAIR` to the rigid cranial frame and leaving the brow 100% live.
-4. **Rigid SE(3) dental arches:** Projects upper and lower teeth + gums onto their closest proper rigid motion via branchless CUDAGraph-safe polar decomposition ($\det(R) = +1$), eliminating per-tooth shear during wide jaw opening and speech.
+4. **Rigid SE(3) dental arches:** Pins the maxilla (`upper_teeth_and_gums`) rigidly to rest + bounded offset (eliminating graph-smoothing gum drift) and projects the mandible (`lower_teeth_and_gums`) onto its closest proper rigid motion via branchless CUDAGraph-safe polar decomposition ($\det(R) = +1$) with an exact-zero-at-neutral $C^\infty$ overbite ceiling.
 5. **Physical corneal refraction on real photographed eyes:** Traces finite-distance meridional Snell ray bundles ($\eta = 1.336$) through the curved anterior corneal boundary (`backproject_in_cornea` + `trace_corneal_bundle`) and carries the exact analytical 3×3 spatial Jacobian $E = \operatorname{lerp}(I, J_{\text{fwd}} J_{\text{back}}, m)$ into ocular Gaussian covariances $\Sigma' = E \Sigma E^\top$, plus analytical eyelid-margin AO and world-locked catchlights. Never substitutes synthetic eyes.
-6. **Anti-blindfold full-head verification:** Renders uncropped frontal and oblique fixed cameras (`0°`, `-30°`, `+30°`), audits displacement across **all** splats in the geometric cranial/hairline band regardless of `part_id`, audits dental-arch SE(3) rigidity, and writes `6×` amplified rest-vs-peak difference plates (`verify --render`).
+6. **Anti-blindfold full-head verification:** Renders uncropped frontal and oblique fixed cameras (`0°`, `-30°`, `+30°`), audits displacement across **all** splats in the geometric cranial/hairline band regardless of `part_id` for both pure blink and raised-brow blink decoupling, audits dental-arch SE(3) rigidity, and writes `6×` amplified rest-vs-peak difference plates (`verify --render`).
 
 ## Quick Start
 
@@ -110,7 +110,7 @@ For real multi-view / monocular human captures using official `google/GNM` v4 (`
 
 ## Honest Current Baseline & Open Frontiers
 
-This `0.2.0` release is a clean, reproducible volumetric 3DGS + `google/GNM` v4 baseline — **not** claimed to have closed every gap against commercial studio capture systems:
+This `0.3.0` release is a clean, reproducible volumetric 3DGS + `google/GNM` v4 baseline — **not** claimed to have closed every gap against commercial studio capture systems:
 
 - **What works cleanly today:** End-to-end fitting, canonical volumetric training with error-driven subdivision, 4-region articulated expression training with locked hairline/forehead, rigid dental arches, physical corneal refraction on real photographed eyes, CUDA Graph live playback, and anti-blindfold verification.
 - **Active research frontiers (next milestones):**

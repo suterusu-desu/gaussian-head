@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import dataset, fit, manifest, studio, train, verify
+from . import manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -54,6 +54,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_fit.add_argument("--capture", type=Path, required=True, help="Capture dataset directory")
     p_fit.add_argument("--backend", choices=("torch", "gnm-v4"), default="torch")
     p_fit.add_argument("--steps", type=int, default=120)
+    p_fit.add_argument(
+        "--landmark-preset",
+        choices=("VIT_LARGE", "EDGE_XXS"),
+        default="VIT_LARGE",
+        help="Official GLR-v4 landmark model preset (for --backend gnm-v4)",
+    )
+    p_fit.add_argument(
+        "--refinement-steps",
+        type=int,
+        default=1,
+        help="Iterative ROI refinement passes for GLR-v4 DenseLandmarksProcessor",
+    )
+    p_fit.add_argument(
+        "--accelerator",
+        choices=("cpu", "gpu"),
+        default=None,
+        help="Optional LiteRT accelerator for official GLR-v4/GMR-v4 inference (cpu or gpu)",
+    )
+    p_fit.add_argument(
+        "--calibrated-cameras",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Use calibrated capture cameras (disable for uncalibrated monocular video + PnP)",
+    )
+    p_fit.add_argument(
+        "--temporal",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Enable temporal velocity/acceleration losses & ChunkSampler for sequences",
+    )
+    p_fit.add_argument("--subject-basis", type=Path, help="Optional existing capture-mm subject_basis.npz")
     p_fit.add_argument("--device", default="cpu")
 
     p_tc = sub.add_parser(
@@ -62,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tc.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
     p_tc.add_argument("--capture", type=Path, required=True, help="Capture dataset directory")
+    p_tc.add_argument("--subject-basis", type=Path, help="Optional fitted subject_basis.npz")
     p_tc.add_argument("--name", default="canonical", help="Checkpoint key registered in gaussian_head.json")
     p_tc.add_argument("--epochs", type=int, default=8)
     p_tc.add_argument("--splats-per-tri", type=int, default=2)
@@ -156,22 +188,34 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             mode=args.mode,
         )
     if op == "init-synthetic":
+        from . import dataset
+
         info = manifest.init_project(args.project, name="Synthetic Head Study")
         cap = dataset.create_synthetic_capture(
             Path(info["root"]) / "data" / "capture", resolution=args.resolution
         )
         return {**info, "capture": cap}
     if op == "fit":
+        from . import fit
+
         root, _, data = manifest.load_manifest(args.project)
         gnm_model = Path(data["rig"]["gnm_model"]) if data.get("rig", {}).get("gnm_model") else None
         return fit.fit_capture(
             args.capture,
             gnm_model=gnm_model,
+            subject_basis=args.subject_basis,
             backend=args.backend,
             steps=args.steps,
+            landmark_preset=args.landmark_preset,
+            refinement_steps=args.refinement_steps,
+            accelerator=args.accelerator,
+            calibrated_cameras=args.calibrated_cameras,
+            temporal=args.temporal,
             device=args.device,
         )
     if op == "train-canonical":
+        from . import train
+
         root, mpath, data = manifest.load_manifest(args.project)
         gnm_model = Path(data["rig"]["gnm_model"]) if data.get("rig", {}).get("gnm_model") else None
         out_ckpt = root / "checkpoints" / f"{args.name}.pt"
@@ -179,6 +223,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             args.capture,
             out_ckpt,
             gnm_model=gnm_model,
+            subject_basis=args.subject_basis,
             epochs=args.epochs,
             splats_per_tri=args.splats_per_tri,
             subdivide_at_epoch=args.subdivide_at,
@@ -188,6 +233,8 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         _register_checkpoint(mpath, args.name, out_ckpt, set_default=True)
         return res
     if op == "train-response":
+        from . import train
+
         root, mpath, _ = manifest.load_manifest(args.project)
         out_ckpt = root / "checkpoints" / f"{args.name}.pt"
         res = train.train_response(
@@ -203,6 +250,8 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         _register_checkpoint(mpath, args.name, out_ckpt, set_default=True)
         return res
     if op == "calibrate-controls":
+        from . import train
+
         root, mpath, data = manifest.load_manifest(args.project)
         out_ctrl = root / "controls" / "actions.npz"
         gnm_model = Path(data["rig"]["gnm_model"]) if data.get("rig", {}).get("gnm_model") else None
@@ -216,6 +265,8 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
     if op == "inspect":
         return manifest.inspect_project(args.project)
     if op == "verify":
+        from . import verify
+
         return verify.verify_project(
             args.project,
             checkpoint=args.checkpoint,
@@ -225,6 +276,8 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             device=args.device,
         )
     if op == "studio":
+        from . import studio
+
         extra = list(args.extra or [])
         if extra and extra[0] == "--":
             extra = extra[1:]

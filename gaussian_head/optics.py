@@ -234,7 +234,7 @@ def corneal_specular_lobe(
 class CornealLens(nn.Module):
     """Differentiable ocular refraction & photometry module operating on real eye Gaussians.
 
-    Faithfully implements RD13's `Lens` module:
+    Implements physically based ocular refraction and specular shading:
     - Anchors per-eye corneal geometry to GNM's sclera side markers, corneal apex, and limbus.
     - Learns bounded per-eye curvature/chamber-depth calibration, local ocular material-frame
       corrections, and view/gaze-conditioned iris illumination (zero frame-ID overfitting).

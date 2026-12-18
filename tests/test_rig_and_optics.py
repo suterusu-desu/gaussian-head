@@ -22,8 +22,12 @@ from gaussian_head.controls import (
 from gaussian_head.dataset import make_synthetic_rig
 from gaussian_head.fit import (
     build_glr729_landmark_weights,
+    build_glr729_part_multipliers,
     cap_cam_to_gnm_w2c,
+    cap_gaze_deg_to_gnm_rot4x3,
     compute_gnm_similarity_alignment,
+    default_gnm_to_capture_transform,
+    gnm_eye_rot_to_cap_gaze_deg,
 )
 from gaussian_head.optics import (
     CornealLens,
@@ -382,18 +386,47 @@ def test_controls_and_fit_alignment_helpers() -> None:
     uv_gnm = (p_gnm @ K.T)[:, :2] / p_gnm[:, 2:3]
     assert float(np.abs(uv_cap - uv_gnm).max()) < 1e-3
 
-    # GLR-729 landmark weighting zeroes out-of-frame & ear points and boosts eyelids.
-    lm_idx = np.array([0, 1, 2, 3], dtype=np.int64)
-    xy = np.array([[[50.0, 50.0], [50.0, 50.0], [-5.0, 50.0], [50.0, 50.0]]], dtype=np.float32)
-    sig = np.array([[2.0, 2.0, 2.0, 2.0]], dtype=np.float32)
+    # GLR-729 landmark weighting zeroes ears/parotid & out-of-frame and boosts eyelid_keepabove + brows.
+    lm_idx = np.array([0, 1, 2, 3, 4], dtype=np.int64)
+    xy = np.array([[[50.0, 50.0], [50.0, 50.0], [-5.0, 50.0], [50.0, 50.0], [50.0, 50.0]]], dtype=np.float32)
+    sig = np.array([[2.0, 2.0, 2.0, 2.0, 2.0]], dtype=np.float32)
     vg = {
-        "eyelid_shrinkwrap": np.array([True, False, False, False]),
-        "ears": np.array([False, True, False, False]),
+        "eyelid_keepabove": np.array([True, False, False, False, False]),
+        "ears": np.array([False, True, False, False, False]),
+        "left_brow_region": np.array([False, False, False, False, True]),
     }
     wts = build_glr729_landmark_weights(xy, sig, lm_idx, vg, width=128, height=128)
-    assert wts[0, 0] > wts[0, 3] > 0.0
+    assert wts[0, 0] > wts[0, 4] > wts[0, 3] > 0.0
     assert wts[0, 1] == 0.0  # ears masked out
     assert wts[0, 2] == 0.0  # out-of-frame masked out
+
+    mults = build_glr729_part_multipliers(lm_idx, vg, preserve_median=True)
+    assert mults[1] == 0.0
+    assert np.median(mults[mults > 0.0]) == pytest.approx(1.0, abs=1e-5)
+    assert mults[0] > mults[4] > mults[3]
+
+    # Exact GNM-meter <-> capture-mm gaze rotation roundtrip (conjugate batch & per-eye) & 3D vertex parity.
+    R_orth = np.diag([1.0, -1.0, -1.0])
+    gaze_in = np.array([[22.5, -11.0], [-15.0, 8.5]], dtype=np.float32)
+    rot_gnm = cap_gaze_deg_to_gnm_rot4x3(gaze_in, R_orth, per_eye=False)
+    gaze_back = gnm_eye_rot_to_cap_gaze_deg(rot_gnm, R_orth, per_eye=False)
+    assert np.allclose(gaze_back, gaze_in, atol=1e-4)
+    rot_per = cap_gaze_deg_to_gnm_rot4x3(gaze_in, R_orth, per_eye=True)
+    gaze_per_back = gnm_eye_rot_to_cap_gaze_deg(rot_per, R_orth, per_eye=True)
+    assert np.allclose(gaze_per_back, gaze_in, atol=1e-4)
+
+    # Verify rotating an eyeball point in GNM space and transforming by R_orth matches GNMRig.forward!
+    rig = make_synthetic_rig(device="cpu")
+    g_test = np.array([18.0, -9.0], dtype=np.float32)
+    V_cap, _, _ = rig.forward(torch.zeros(rig.expr_dim), torch.as_tensor(g_test), slide_lids=False)
+    rot_test = cap_gaze_deg_to_gnm_rot4x3(g_test, R_orth)
+    R_eye_gnm = rodrigues(torch.as_tensor(rot_test[2], dtype=torch.float32)).numpy()
+    p_eye_cap = rig.V_rest_np[32:35]
+    j_eye_cap = rig.J_rest_np[2]
+    # Transform capture -> GNM via R_orth.T, rotate by R_eye_gnm, transform back via R_orth.
+    rel_gnm = (p_eye_cap - j_eye_cap) @ R_orth
+    p_rot_cap = (rel_gnm @ R_eye_gnm.T) @ R_orth.T + j_eye_cap
+    assert np.allclose(V_cap.detach().numpy()[32:35], p_rot_cap, atol=1e-4)
 
 
 @pytest.mark.skipif(

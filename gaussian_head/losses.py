@@ -1,4 +1,4 @@
-"""Full-resolution photometric, edge, and local contrast energy losses (RD12/RD13)."""
+"""Full-resolution photometric, edge, and local contrast energy losses."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def sobel_edge_loss(img1: torch.Tensor, img2: torch.Tensor) -> torch.Tensor:
 
 
 def perceptual_photo_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """RD13 composite photometric loss: L1 + full-res D-SSIM + Sobel edge L1."""
+    """Composite photometric loss: L1 + full-res D-SSIM + Sobel edge L1."""
     return (
         0.72 * (pred - target).abs().mean()
         + 0.24 * fullres_dssim(pred, target)
