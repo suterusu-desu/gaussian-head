@@ -1,0 +1,259 @@
+"""Standalone end-to-end command-line interface for gaussian-head."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import dataset, fit, manifest, studio, train, verify
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the top-level `gaussian-head` CLI argument parser."""
+    app = argparse.ArgumentParser(
+        prog="gaussian-head",
+        description="End-to-end volumetric 3D Gaussian head pipeline built on anatomical google/GNM v4.",
+    )
+    sub = app.add_subparsers(dest="op", required=True)
+
+    p_doc = sub.add_parser(
+        "doctor",
+        help="Check Python, PyTorch/CUDA, gsplat, google/GNM v4 cache, PySide6, and ffmpeg",
+    )
+    p_doc.add_argument("--project", type=Path, help="Optional private project directory or manifest")
+
+    p_init = sub.add_parser(
+        "init", help="Create a private gaussian_head.json project directory outside Git"
+    )
+    p_init.add_argument("project", type=Path, help="Private project folder")
+    p_init.add_argument("--name", help="Human-readable project title (stored only in private manifest)")
+    p_init.add_argument("--gnm-model", help="Optional local path to google/GNM v4 gnm_head.npz")
+    p_init.add_argument(
+        "--mode",
+        choices=("native", "external-stage"),
+        default="native",
+        help="native (default) or external-stage adapter for existing private bundles",
+    )
+
+    p_syn = sub.add_parser(
+        "init-synthetic",
+        help="Create a tiny runnable synthetic project + capture dataset to test the full pipeline",
+    )
+    p_syn.add_argument("project", type=Path, help="Output folder outside Git")
+    p_syn.add_argument("--resolution", type=int, default=32, help="Synthetic frame resolution (default 32)")
+
+    p_fit = sub.add_parser(
+        "fit",
+        help="Fit google/GNM v4 expressions & eye gaze tracks to a capture dataset",
+    )
+    p_fit.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+    p_fit.add_argument("--capture", type=Path, required=True, help="Capture dataset directory")
+    p_fit.add_argument("--backend", choices=("torch", "gnm-v4"), default="torch")
+    p_fit.add_argument("--steps", type=int, default=120)
+    p_fit.add_argument("--device", default="cpu")
+
+    p_tc = sub.add_parser(
+        "train-canonical",
+        help="Stage 1: train canonical volumetric 3DGS head with adjoint-visibility subdivision",
+    )
+    p_tc.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+    p_tc.add_argument("--capture", type=Path, required=True, help="Capture dataset directory")
+    p_tc.add_argument("--name", default="canonical", help="Checkpoint key registered in gaussian_head.json")
+    p_tc.add_argument("--epochs", type=int, default=8)
+    p_tc.add_argument("--splats-per-tri", type=int, default=2)
+    p_tc.add_argument("--subdivide-at", type=int, default=None)
+    p_tc.add_argument("--max-splits", type=int, default=50000)
+    p_tc.add_argument("--device", default="auto")
+
+    p_tr = sub.add_parser(
+        "train-response",
+        help="Stage 2: train articulated 4-region expression response + corneal lens + strain/finish",
+    )
+    p_tr.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+    p_tr.add_argument("--capture", type=Path, required=True, help="Capture dataset directory")
+    p_tr.add_argument("--canonical", type=Path, required=True, help="Stage 1 canonical .pt checkpoint")
+    p_tr.add_argument("--name", default="response", help="Checkpoint key registered in gaussian_head.json")
+    p_tr.add_argument("--steps", type=int, default=200)
+    p_tr.add_argument("--with-cornea", action=argparse.BooleanOptionalAction, default=True)
+    p_tr.add_argument("--with-finish", action="store_true")
+    p_tr.add_argument("--with-strain", action="store_true")
+    p_tr.add_argument("--device", default="auto")
+
+    p_cal = sub.add_parser(
+        "calibrate-controls",
+        help="Build calibrated frame-independent semantic controls (actions.npz) with subspace shielding",
+    )
+    p_cal.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+    p_cal.add_argument("--fits", type=Path, required=True, help="Fitted gnm_v4_fits.npz archive")
+    p_cal.add_argument("--capture", type=Path, help="Optional capture directory (for rig/OpenXR metadata)")
+
+    p_insp = sub.add_parser(
+        "inspect", help="Validate gaussian_head.json and verify declared checkpoints"
+    )
+    p_insp.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+
+    p_ver = sub.add_parser(
+        "verify",
+        help="Run fail-closed anti-blindfold verification gates and optional uncropped multi-yaw renders",
+    )
+    p_ver.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+    p_ver.add_argument("--checkpoint", help="Declared checkpoint name to verify")
+    p_ver.add_argument("--out", type=Path, help="Optional directory for verify_receipt.json")
+    p_ver.add_argument("--render", action="store_true", help="Render uncropped 0/-30/+30 deg 6x diff plates")
+    p_ver.add_argument("--resolution", type=int, default=256)
+    p_ver.add_argument("--device", default="auto")
+
+    p_stu = sub.add_parser(
+        "studio",
+        help="Launch the live Qt6 studio viewer (native GPU/CPU or external-stage)",
+    )
+    p_stu.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
+    p_stu.add_argument("--checkpoint", help="Checkpoint name or relative path to load")
+    p_stu.add_argument("--controls", help="Optional relative path or name of calibrated controls")
+    p_stu.add_argument("--size", type=int, default=512, help="Native studio render resolution")
+    p_stu.add_argument("--test", action="store_true", help="Run non-interactive headless smoke test")
+    p_stu.add_argument(
+        "--no-lease",
+        action="store_true",
+        help="Skip configured leased_runner wrapper for external-stage mode",
+    )
+    p_stu.add_argument(
+        "--extra",
+        nargs="*",
+        default=[],
+        help="Additional arguments forwarded to external-stage studio",
+    )
+    return app
+
+
+def _register_checkpoint(mpath: Path, key: str, ckpt_path: Path, *, set_default: bool = True) -> None:
+    root = mpath.parent.resolve()
+    data = json.loads(mpath.read_text(encoding="utf-8-sig"))
+    rel = ckpt_path.resolve().relative_to(root).as_posix()
+    data.setdefault("checkpoints", {})[key] = {
+        "path": rel,
+        "sha256": manifest.sha256_file(ckpt_path),
+    }
+    if set_default:
+        data["default_checkpoint"] = key
+    mpath.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def execute(args: argparse.Namespace) -> dict[str, Any]:
+    """Execute a parsed `gaussian-head` command and return a JSON-serializable report."""
+    op = args.op
+    if op == "doctor":
+        return manifest.doctor(project=args.project)
+    if op == "init":
+        return manifest.init_project(
+            args.project,
+            name=args.name,
+            gnm_model=args.gnm_model,
+            mode=args.mode,
+        )
+    if op == "init-synthetic":
+        info = manifest.init_project(args.project, name="Synthetic Head Study")
+        cap = dataset.create_synthetic_capture(
+            Path(info["root"]) / "data" / "capture", resolution=args.resolution
+        )
+        return {**info, "capture": cap}
+    if op == "fit":
+        root, _, data = manifest.load_manifest(args.project)
+        gnm_model = Path(data["rig"]["gnm_model"]) if data.get("rig", {}).get("gnm_model") else None
+        return fit.fit_capture(
+            args.capture,
+            gnm_model=gnm_model,
+            backend=args.backend,
+            steps=args.steps,
+            device=args.device,
+        )
+    if op == "train-canonical":
+        root, mpath, data = manifest.load_manifest(args.project)
+        gnm_model = Path(data["rig"]["gnm_model"]) if data.get("rig", {}).get("gnm_model") else None
+        out_ckpt = root / "checkpoints" / f"{args.name}.pt"
+        res = train.train_canonical(
+            args.capture,
+            out_ckpt,
+            gnm_model=gnm_model,
+            epochs=args.epochs,
+            splats_per_tri=args.splats_per_tri,
+            subdivide_at_epoch=args.subdivide_at,
+            max_splits=args.max_splits,
+            device=args.device,
+        )
+        _register_checkpoint(mpath, args.name, out_ckpt, set_default=True)
+        return res
+    if op == "train-response":
+        root, mpath, _ = manifest.load_manifest(args.project)
+        out_ckpt = root / "checkpoints" / f"{args.name}.pt"
+        res = train.train_response(
+            args.capture,
+            args.canonical,
+            out_ckpt,
+            steps=args.steps,
+            with_cornea=args.with_cornea,
+            with_finish=args.with_finish,
+            with_strain=args.with_strain,
+            device=args.device,
+        )
+        _register_checkpoint(mpath, args.name, out_ckpt, set_default=True)
+        return res
+    if op == "calibrate-controls":
+        root, mpath, data = manifest.load_manifest(args.project)
+        out_ctrl = root / "controls" / "actions.npz"
+        gnm_model = Path(data["rig"]["gnm_model"]) if data.get("rig", {}).get("gnm_model") else None
+        res = train.calibrate_controls(
+            args.fits, out_ctrl, gnm_model=gnm_model, capture_dir=args.capture
+        )
+        doc = json.loads(mpath.read_text(encoding="utf-8-sig"))
+        doc["controls"] = out_ctrl.relative_to(root).as_posix()
+        mpath.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        return res
+    if op == "inspect":
+        return manifest.inspect_project(args.project)
+    if op == "verify":
+        return verify.verify_project(
+            args.project,
+            checkpoint=args.checkpoint,
+            out_dir=args.out,
+            render=args.render,
+            resolution=args.resolution,
+            device=args.device,
+        )
+    if op == "studio":
+        extra = list(args.extra or [])
+        if extra and extra[0] == "--":
+            extra = extra[1:]
+        return studio.launch_studio(
+            args.project,
+            checkpoint=args.checkpoint,
+            controls=args.controls,
+            size=args.size,
+            test=args.test,
+            no_lease=args.no_lease,
+            extra_args=extra or None,
+        )
+    raise ValueError(f"Unknown gaussian-head operation: {op!r}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI entry point returning exit code 2 when fail-closed verification fails."""
+    args = build_parser().parse_args(argv)
+    try:
+        result = execute(args)
+        if result is not None:
+            print(json.dumps(result, indent=2, ensure_ascii=True))
+        if args.op == "verify" and not result.get("passed", False):
+            sys.exit(2)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(str(exc))
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

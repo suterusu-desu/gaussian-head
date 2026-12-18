@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gaussian-head"
+version = "0.2.0"
+description = "End-to-end volumetric 3D Gaussian head pipeline built on anatomical google/GNM v4 deformation"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+readme = "README.md"
+dependencies = [
+    "numpy>=1.26",
+    "Pillow>=11,<13",
+    "torch>=2.5",
+]
+
+[project.optional-dependencies]
+cuda = [
+    "gsplat>=1.4",
+    "scipy>=1.12",
+]
+ui = [
+    "PySide6>=6.7",
+]
+gnm-fit = [
+    "jax>=0.4",
+    "optax>=0.2",
+    "scipy>=1.12",
+]
+dev = [
+    "pytest>=8",
+    "scipy>=1.12",
+]
+
+[project.scripts]
+gaussian-head = "gaussian_head.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["gaussian_head"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
