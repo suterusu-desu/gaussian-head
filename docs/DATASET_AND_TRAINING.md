@@ -155,7 +155,60 @@ gaussian-head studio ./my-head \
   --checkpoint response
 ```
 
-## 4. Troubleshooting Checklist
+## 4. Full 10-Stage Volumetric Training Workflow (`gaussian_head.volumetric.train`)
+
+For full-scale (~725k-Gaussian) production heads matching the full `VolumetricStage` runtime, `gaussian_head.volumetric.train` retains all 10 stages cleanly parameterized by `AssetContext` and `CaptureDatasetPaths`:
+
+| Stage | Module & Entry Point | Output / Role |
+| --- | --- | --- |
+| 1 | `freespace.train_freespace_3dgs` + `upgrade_freespace_sh3` | Unconstrained multiview 3DGS + SH3 preserving full hair silhouette, curls, wisps, and ears. |
+| 2 | `freespace.attach_to_gnm_mesh` + `separate_hair_ears_and_resample_skin` | Exact closest-simplex GNM attachment + volumetric hair/ear separation from smooth resampled facial/cervical surfels (`field.npz`). |
+| 3 | `canonical_stage.train_canonical_rest` + `train_detail_rest` + `recombine_mobile_rest` | Canonical volumetric rest field + adjoint-visibility neutral subdivision + mobile ocular/oral recombination. |
+| 4 | `canonical_stage.scan_motion_coverage` + `grow_motion_aware_density` + `transfer_response_weights` | Motion-aware adjoint visibility scan across dynamic poses + 1-axis/2-axis moment-matched growth (`dense1/rest.pt`, ~725k splats). |
+| 5 | `register.register_temporal_tracks` | Split-deconfounded GNM v4 temporal inverse rig (GLR-729 + iris/lid/lip arcs + bidirectional flow; zero rendered residual on held-out blocks). |
+| 6 | `stages.train_response` + `stages.train_refined` | 4-part articulated volumetric `Response` → densified `Refined` with rigid dental arches, rim-gap contact, and backward material velocity continuity. |
+| 7 | `stages.train_articulate` + `stages.train_dental` | `Frontalis` forehead tissue + corneal `Reflection` + `Dental` / `Aperture` crown support. |
+| 8 | `stages.train_ocular_cornea` + `stages.train_surface_skin` + `stages.train_strain` | Meridional Snell `Lens` + `Oculus`/`Window`/`LidField`/`Pigment`/`Incident` + `Surface` skin detail + forehead `Strain`. |
+| 9 | `stages.train_jowl` + `stages.train_cervical` + `calibrate_controls.deploy_hair_sh_patch` | Lower jaw continuum (`Jowl`/`Limit`) + submental `Cervical`/`Collar` tissue + luminance-neutral static hair SH3 patch. |
+| 10 | `calibrate_controls.calibrate_actor_controls` + `package_variant` | Frame-independent semantic + OpenXR-68 `actions.npz` (with asymmetric eye reflection & rim/brow subspace shielding) + SHA-256 variant packaging. |
+
+### External Runtime Config Format (`AssetContext.from_json`)
+
+Keep this JSON file outside Git (for example in your private character directory):
+
+```json
+{
+  "asset_root": "/path/to/private/character/bundle",
+  "checkpoint": "model/response.pt",
+  "actions": "controls/actions.npz",
+  "rest_field": "dense/rest.pt",
+  "stage2": "base/stage2.pt",
+  "subject": "base/subject.npz",
+  "rest_mesh": "base/field.npz",
+  "landmarks": "base/glr729_landmarks.npz",
+  "openxr_map": "base/openxr68_to_gnm383.npz",
+  "vertex_groups_dir": "base/vertex_groups",
+  "verify_data_hashes": true,
+  "calibration": {
+    "specular_cal": "cal/specular.npz",
+    "ocular_rest_light": "cal/rest-light.npz",
+    "ocular_sheets": "cal/sheets.npz",
+    "ocular_contact": "cal/contact.npz",
+    "ocular_domain": "cal/coverage-domain.npz",
+    "ocular_novelty": "cal/novelty.npz",
+    "ocular_pitch": "cal/pitch.npz",
+    "enamel_plate": "cal/plate-runtime.npz",
+    "enamel_dye": "cal/dye.npz",
+    "oral_calibration": "cal/oral-calibration.npz",
+    "skin_recovery": "cal/material.npz",
+    "neck_cast": "cal/cast.npz",
+    "torso_refined": "cal/torso.npz",
+    "shoulder_refined": "cal/shoulder.npz"
+  }
+}
+```
+
+## 5. Troubleshooting Checklist
 
 | Symptom | Likely Cause | Fix |
 | --- | --- | --- |

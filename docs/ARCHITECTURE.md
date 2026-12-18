@@ -81,7 +81,27 @@ This document specifies the coordinate conventions, mathematical deformation pip
 3. **Dental-arch SE(3) rigidity gate (`audit_arch_rigidity`):** Measures max non-rigid Procrustes residual (`mm`) across teeth + gums under wide jaw opening (default limit: `<= 0.05 mm`).
 4. **Rendered uncropped `6×` difference plates (`verify --render`):** Renders actual frontal & oblique rest/blink/jaw PNGs plus `6×` amplified rest-vs-peak difference strips (`reports/verify_plates/`) and writes a machine-readable `reports/verify_receipt.json`.
 
-## 5. Project Manifest (`gaussian_head.json`)
+## 5. Full Volumetric Production Runtime (`gaussian_head.volumetric`)
+
+For full-scale (~725k-Gaussian) production reconstructions, `gaussian_head.volumetric` provides the complete modular runtime and NVRTC/CUDA-Graph acceleration stack configured strictly through external JSON (`AssetContext.from_json`):
+
+1. **External Asset Resolution (`volumetric/context.py`):** Resolves `checkpoint`, `actions`, `rest_field`, `stage2`, `gnm_model`, `subject`, `rest_mesh`, `landmarks`, `openxr_map`, `vertex_groups_dir`, `gsplat_cuda_dir`, and all calibration `.npz` archives strictly outside Git, verifying SHA-256 data digests when `verify_data_hashes = true`.
+2. **Transport & Presentation (`volumetric/material.py`):** Full 3×3 covariance polar transport + 24-NN ridge-affine `Footprint` integration (with optional leverage conditioning), luminance-neutral static `PART_HAIR` SH3 overrides, and bust pedestal fade (`portrait(mode=1..3)`).
+3. **Articulated Subsystem Stack (`response.py`, `optics.py`, `eyelids.py`, `oral.py`, `skin_neck.py`, `hooks.py`):**
+   - `Response -> Refined -> Articulate(Frontalis + Reflection) -> Dental + Aperture`.
+   - Ocular refraction & factored directional reflection: `Lens`, `Oculus`, `Window`, `Pigment`, `Incident` (`angular_integral`), `Scatter`, `PupilLight`, `Sky`, `Prism`, `Stroma`, `RestLight`.
+   - Eyelid mechanics: `LidField`, `Rim`, multi-sheet `Tension` (`Sheets -> Envelope -> Fold -> Independent -> Span -> Flow -> Local -> Tension`), `Fringe -> Pin`, `Arch -> Strand`, `Lamina`.
+   - Oral interior & enamel: `Cavity`, `EnamelFinish -> ColorFinish -> ContactFinish -> OpticFinish -> IrradianceFinish -> VermilionFinish -> OcclusalFinish -> SublingualFinish`.
+   - Skin, brow, jaw & neck: `Surface`, `Strain`, `Limit`, `Mentalis`, `Jowl`, `Cervical`, unified `Collar` (`bind_body('unified')`), `Recovery`, `Cast`, `install_auricle`.
+   - Calibrated stage hooks: `MidPressure`, `PressureTransport`, `bind_lip_pressure`, `Arc`, `Fibers`, `Brow`/`Elevation`, `Canthus`, `Cranial`, `BrowGlint`.
+4. **In-Process NVRTC + CUDA Graph Buffer Reuse (`volumetric/accel/`):**
+   - Compiles `material.cu` (`orient_field`, `skin`, `parent_delta`, `face_properties`) directly into PyTorch's active CUDA context via NVRTC with `--std=c++17 --fmad=true`.
+   - `Audit`/`Reuse` TorchDispatch liveness pass converts dead functional `index_copy` allocations inside the captured CUDA Graph into in-place updates while enforcing bit-exact equality against eager execution.
+5. **Executable Parity & Unmasked Band Audit (`volumetric/parity.py`):**
+   - Compares intermediate tensors (`V`, `x`, `cov`, `o`, `c`, directional reflection packet) and rendered pixels (`float_mae`, `float_max`, `u8_mae`, `u8_max`, `pixels_gt1`, `pixels_gt5`).
+   - Audits unmasked displacement across the union of rest and posed nonzero-transmittance Gaussians across **all** `part_id`s in `y ∈ [-61, -36] mm`, explicitly reporting total Gaussian count, `PART_HAIR` count, and visible splat count in the anatomical band so missing hair/fringe geometry can never pass.
+
+## 6. Project Manifest (`gaussian_head.json`)
 
 Supported format IDs: `gaussian-head.project/1` (canonical) and `workbench.gaussian-head/1` (compatible). All relative paths fail closed on traversal outside the project root and validate optional SHA-256 checkpoint digests.
 

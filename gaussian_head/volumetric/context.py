@@ -1,0 +1,253 @@
+"""Configurable external asset context for the volumetric Gaussian head runtime.
+
+All actor weights, canonical rest fields, tracking files, and calibration archives
+stay strictly outside Git and are resolved via explicit paths or an external JSON
+runtime configuration file.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+
+def file_sha256(path: str | Path) -> str:
+    """Compute the SHA-256 hex digest of a file on disk."""
+    with Path(path).open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def discover_default_gnm_model() -> Path | None:
+    """Locate a cached official GNM head archive if installed locally."""
+    env = os.environ.get("GAUSSIAN_HEAD_GNM_MODEL") or os.environ.get("GNM_MODEL_NPZ")
+    if env:
+        p = Path(env).expanduser()
+        if p.is_file():
+            return p.resolve()
+    home = Path.home()
+    for rel in (
+        ".cache/gnm/models/v4_0/gnm_head.npz",
+        ".cache/gnm/models/v3_0/gnm_head.npz",
+    ):
+        cand = home / rel
+        if cand.is_file():
+            return cand.resolve()
+    return None
+
+
+@dataclass
+class AssetContext:
+    """External asset and calibration path resolver for volumetric head inference."""
+
+    asset_root: Path | None = None
+    checkpoint: Path | None = None
+    actions: Path | None = None
+    rest_field: Path | None = None
+    stage2: Path | None = None
+    gnm_model: Path | None = None
+    vertex_groups_dir: Path | None = None
+    subject: Path | None = None
+    rest_mesh: Path | None = None
+    landmarks: Path | None = None
+    openxr_map: Path | None = None
+    gsplat_cuda_dir: Path | None = None
+    calibration: dict[str, Path] = field(default_factory=dict)
+    verify_data_hashes: bool = True
+    verify_code_hashes: bool = False
+
+    def __post_init__(self) -> None:
+        for attr in (
+            "asset_root",
+            "checkpoint",
+            "actions",
+            "rest_field",
+            "stage2",
+            "gnm_model",
+            "vertex_groups_dir",
+            "subject",
+            "rest_mesh",
+            "landmarks",
+            "openxr_map",
+            "gsplat_cuda_dir",
+        ):
+            val = getattr(self, attr)
+            if val is not None and not isinstance(val, Path):
+                setattr(self, attr, Path(val).expanduser())
+        self.calibration = {
+            k: (v if isinstance(v, Path) else Path(v).expanduser())
+            for k, v in self.calibration.items()
+        }
+
+    def _resolve_rel(self, value: str | Path, base: Path | None) -> Path:
+        p = Path(value).expanduser()
+        if p.is_absolute() or base is None:
+            return p
+        return (base / p).resolve()
+
+    @classmethod
+    def from_json(cls, config_path: str | Path) -> "AssetContext":
+        """Load an external runtime configuration JSON file.
+
+        Relative paths are resolved against ``asset_root`` (when specified in the
+        JSON) or the directory containing ``config_path``.
+        """
+        cfg_path = Path(config_path).expanduser().resolve()
+        raw: dict[str, Any] = json.loads(cfg_path.read_text(encoding="utf-8"))
+        base_dir = cfg_path.parent
+        root_raw = raw.get("asset_root")
+        asset_root = (
+            (base_dir / root_raw).resolve()
+            if root_raw is not None and not Path(root_raw).expanduser().is_absolute()
+            else (Path(root_raw).expanduser().resolve() if root_raw is not None else base_dir)
+        )
+
+        def opt_path(key: str) -> Path | None:
+            v = raw.get(key)
+            if not v:
+                return None
+            p = Path(v).expanduser()
+            return p if p.is_absolute() else (asset_root / p).resolve()
+
+        cal_raw = raw.get("calibration") or {}
+        cal: dict[str, Path] = {}
+        for k, v in cal_raw.items():
+            if not v:
+                continue
+            p = Path(v).expanduser()
+            cal[str(k)] = p if p.is_absolute() else (asset_root / p).resolve()
+
+        return cls(
+            asset_root=asset_root,
+            checkpoint=opt_path("checkpoint"),
+            actions=opt_path("actions"),
+            rest_field=opt_path("rest_field"),
+            stage2=opt_path("stage2"),
+            gnm_model=opt_path("gnm_model"),
+            vertex_groups_dir=opt_path("vertex_groups_dir"),
+            subject=opt_path("subject"),
+            rest_mesh=opt_path("rest_mesh"),
+            landmarks=opt_path("landmarks"),
+            openxr_map=opt_path("openxr_map"),
+            gsplat_cuda_dir=opt_path("gsplat_cuda_dir"),
+            calibration=cal,
+            verify_data_hashes=bool(raw.get("verify_data_hashes", True)),
+            verify_code_hashes=bool(raw.get("verify_code_hashes", False)),
+        )
+
+    def resolve_gnm_model(self) -> Path:
+        if self.gnm_model is not None and self.gnm_model.is_file():
+            return self.gnm_model
+        found = discover_default_gnm_model()
+        if found is not None:
+            return found
+        raise FileNotFoundError(
+            "GNM head model archive (gnm_head.npz) not found. Set gnm_model in runtime config "
+            "or GAUSSIAN_HEAD_GNM_MODEL."
+        )
+
+    def resolve_rest_field(self, source_tag: str | None = None) -> Path:
+        if self.rest_field is not None:
+            return self.rest_field
+        if self.asset_root is not None and source_tag:
+            cand = self.asset_root / source_tag / "rest.pt"
+            if cand.is_file():
+                return cand
+        if self.asset_root is not None:
+            cand = self.asset_root / "rest.pt"
+            if cand.is_file():
+                return cand
+        raise FileNotFoundError(
+            f"Canonical rest field (rest.pt) not found for source={source_tag!r}."
+        )
+
+    def resolve_stage2(self) -> Path:
+        if self.stage2 is not None:
+            return self.stage2
+        if self.asset_root is not None:
+            for rel in ("stage2.pt", "origin/data/stage2.pt"):
+                cand = self.asset_root / rel
+                if cand.is_file():
+                    return cand
+        raise FileNotFoundError("Base avatar checkpoint (stage2.pt) not found in AssetContext.")
+
+    def resolve_subject(self) -> Path:
+        if self.subject is not None:
+            return self.subject
+        if self.asset_root is not None:
+            cand = self.asset_root / "subject.npz"
+            if cand.is_file():
+                return cand
+        raise FileNotFoundError("Subject basis archive (subject.npz) not found in AssetContext.")
+
+    def resolve_landmarks(self) -> Path:
+        if self.landmarks is not None:
+            return self.landmarks
+        if self.asset_root is not None:
+            for rel in ("glr729_landmarks.npz", "origin/data/glr729_landmarks.npz"):
+                cand = self.asset_root / rel
+                if cand.is_file():
+                    return cand
+        raise FileNotFoundError("Landmark indices archive (glr729_landmarks.npz) not found.")
+
+    def resolve_vertex_groups_dir(self) -> Path | None:
+        if self.vertex_groups_dir is not None and self.vertex_groups_dir.is_dir():
+            return self.vertex_groups_dir
+        if self.asset_root is not None:
+            for rel in (
+                "vertex_groups",
+                "origin/vendor_gnm/gnm/prediction/data/fitter/vertex_groups",
+            ):
+                cand = self.asset_root / rel
+                if cand.is_dir():
+                    return cand
+        return None
+
+    def resolve_openxr_map(self) -> Path | None:
+        if self.openxr_map is not None and self.openxr_map.is_file():
+            return self.openxr_map
+        if self.asset_root is not None:
+            for rel in ("openxr68_to_gnm383.npz", "origin/data/openxr68_to_gnm383.npz"):
+                cand = self.asset_root / rel
+                if cand.is_file():
+                    return cand
+        return None
+
+    def resolve_calibration(
+        self,
+        key: str,
+        *fallback_rel_paths: str | Path,
+        required: bool = True,
+    ) -> Path | None:
+        """Resolve a calibration archive by logical key or fallback relative paths."""
+        if key in self.calibration:
+            p = self.calibration[key]
+            if p.is_file() or not required:
+                return p
+            raise FileNotFoundError(f"Configured calibration[{key!r}] does not exist: {p}")
+        if self.asset_root is not None:
+            for rel in fallback_rel_paths:
+                if not rel:
+                    continue
+                cand = self.asset_root / rel
+                if cand.is_file():
+                    return cand
+        if required:
+            tried = ", ".join(str(x) for x in fallback_rel_paths if x)
+            raise FileNotFoundError(
+                f"Calibration asset {key!r} not found (tried key in calibration map and [{tried}])."
+            )
+        return None
+
+    def check_hash(self, path: Path, expected_sha256: str | None, label: str = "") -> None:
+        """Verify SHA-256 data integrity when verification is enabled."""
+        if not self.verify_data_hashes or not expected_sha256:
+            return
+        actual = file_sha256(path)
+        if actual != expected_sha256:
+            raise ValueError(
+                f"SHA-256 mismatch for {label or path.name}: expected {expected_sha256}, got {actual}"
+            )

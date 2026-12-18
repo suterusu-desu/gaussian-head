@@ -159,6 +159,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Additional arguments forwarded to external-stage studio",
     )
+
+    p_vr = sub.add_parser(
+        "volumetric-render",
+        help="Render a pose or preset directly with the native VolumetricStage runtime",
+    )
+    p_vr.add_argument("config", type=Path, help="External runtime configuration JSON (outside Git)")
+    p_vr.add_argument("--out", type=Path, required=True, help="Output PNG path")
+    p_vr.add_argument("--preset", default="rest", help="Named pose case (e.g. rest, blink, grin, open, pucker)")
+    p_vr.add_argument("--yaw", type=float, default=0.0)
+    p_vr.add_argument("--pitch", type=float, default=0.0)
+    p_vr.add_argument("--zoom", type=float, default=1.0)
+    p_vr.add_argument("--resolution", type=int, default=800)
+    p_vr.add_argument("--base", type=int, default=3, help="Portrait presentation base (0..3)")
+    p_vr.add_argument("--accelerate", action=argparse.BooleanOptionalAction, default=True)
+    p_vr.add_argument("--reuse", action=argparse.BooleanOptionalAction, default=True)
+    p_vr.add_argument("--device", default="cuda")
+
+    p_vv = sub.add_parser(
+        "volumetric-verify",
+        help="Run unmasked all-visible-Gaussian blink & hairline band verification on VolumetricStage",
+    )
+    p_vv.add_argument("config", type=Path, help="External runtime configuration JSON (outside Git)")
+    p_vv.add_argument("--out", type=Path, help="Optional output directory for JSON report and PNG plates")
+    p_vv.add_argument("--resolution", type=int, default=800)
+    p_vv.add_argument("--device", default="cuda")
+
+    sub.add_parser(
+        "volumetric-stages",
+        help="Print the 10-stage volumetric training pipeline registry",
+    )
     return app
 
 
@@ -290,6 +320,81 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             no_lease=args.no_lease,
             extra_args=extra or None,
         )
+    if op == "volumetric-render":
+        from .volumetric import VolumetricStage, cases, save_png
+
+        pose_map = cases()
+        if args.preset not in pose_map:
+            raise KeyError(f"Unknown preset {args.preset!r}; choose from {sorted(pose_map)}")
+        stage = VolumetricStage(
+            args.config,
+            graph=True,
+            fade=(args.base > 0),
+            integrate=True,
+            base=args.base,
+            torso="unified",
+            accelerate=args.accelerate,
+            reuse=(args.accelerate and args.reuse),
+            device=args.device,
+            verbose=False,
+        )
+        q = dict(pose_map[args.preset], yaw=args.yaw, pitch=args.pitch, zoom=args.zoom)
+        img = stage.picture(q, n=args.resolution)
+        save_png(args.out, img)
+        return {
+            "output": str(args.out.resolve()),
+            "preset": args.preset,
+            "resolution": args.resolution,
+            "gaussians": int(len(stage.A.x)),
+        }
+    if op == "volumetric-verify":
+        import numpy as np
+        from .volumetric import VolumetricStage, save_png, unmasked_band_displacement_audit
+
+        stage = VolumetricStage(
+            args.config,
+            graph=True,
+            fade=True,
+            integrate=True,
+            base=3,
+            torso="unified",
+            accelerate=True,
+            reuse=True,
+            device=args.device,
+            verbose=False,
+        )
+        levels = np.linspace(0.0, 1.0, 21)
+        pure = unmasked_band_displacement_audit(stage, {}, "blink", levels, res=args.resolution)
+        raised = unmasked_band_displacement_audit(stage, {"brow": 1.0, "wide": 0.71}, "blink", levels, res=args.resolution)
+        up = unmasked_band_displacement_audit(stage, {"gaze_y": -23.0}, "blink", levels, res=args.resolution)
+        ctrl = unmasked_band_displacement_audit(stage, {}, "brow", levels, res=args.resolution)
+        passed = (
+            pure["min_visible_band_splats"] >= 1000
+            and pure["max_mm"] <= 0.010
+            and raised["max_mm"] <= 0.015
+            and up["max_mm"] <= 0.010
+            and ctrl["max_mm"] >= 0.50
+        )
+        report = {
+            "passed": bool(passed),
+            "pure_blink": pure,
+            "raised_brow_blink": raised,
+            "upward_gaze_blink": up,
+            "brow_lift_positive_control": ctrl,
+        }
+        if args.out is not None:
+            args.out.mkdir(parents=True, exist_ok=True)
+            (args.out / "volumetric_verify.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            for yaw in (0.0, -30.0, 30.0):
+                r0 = stage.picture({"yaw": yaw, "zoom": 0.94}, n=args.resolution)
+                r1 = stage.picture({"yaw": yaw, "zoom": 0.94, "blink": 1.0}, n=args.resolution)
+                d6 = np.clip(np.abs(r1.astype(np.int16) - r0.astype(np.int16)) * 6, 0, 255).astype(np.uint8)
+                save_png(args.out / f"blink_yaw_{int(yaw):+d}.png", np.hstack([r0, r1, d6]))
+        return report
+    if op == "volumetric-stages":
+        from .volumetric.train import PIPELINE_STAGES
+
+        return {"stages": [{"id": k, "description": desc} for k, desc in PIPELINE_STAGES]}
     raise ValueError(f"Unknown gaussian-head operation: {op!r}")
 
 

@@ -119,6 +119,11 @@ _EXPORTS: dict[str, str] = {
     "make_pinhole_camera": ".verify",
     "render_verification_plates": ".verify",
     "verify_project": ".verify",
+    # volumetric (full multi-stage volumetric 3DGS + NVRTC + CUDA Graph runtime)
+    "AssetContext": ".volumetric",
+    "VolumetricController": ".volumetric",
+    "VolumetricStage": ".volumetric",
+    "restore_volumetric_model": ".volumetric",
 }
 
 __all__ = sorted(_EXPORTS)
