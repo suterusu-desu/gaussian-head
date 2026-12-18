@@ -55,9 +55,9 @@ uv pip install -e ".[dev]"
 # For RTX/CUDA GPU rasterization (install PyTorch CUDA for your CUDA toolkit + gsplat) and live Qt6 studio:
 # uv pip install -e ".[cuda,ui]"
 
-# Optional: for official Google GNM v4 GMR-v4 / GLR-v4 729-pt / 17-loss JAX fitting:
-# uv pip install -e ".[gnm-fit]"
-# plus official google/GNM from https://github.com/google/GNM
+# Optional: official Google GNM v4 library (GMR-v4 / GLR-v4 729-pt / 17-loss JAX fitter + OpenXR):
+# (Recommended in a dedicated sidecar venv to keep the PyTorch CUDA runtime TensorFlow-free)
+# uv pip install -e ".[gnm-fit]" "google-gnm[predict] @ git+https://github.com/google/GNM.git"
 ```
 
 ### 2. Run the Complete Synthetic End-to-End Pipeline (CPU or CUDA)

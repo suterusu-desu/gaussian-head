@@ -519,8 +519,10 @@ def load_rig_from_capture_or_gnm(
     device: str | torch.device = "cpu",
 ) -> GNMRig:
     """Load either an official google/GNM v4 rig or a capture's bundled synthetic rig."""
+    from .manifest import discover_gnm_model
     from .rig import GNMRig
-    # Auto-resolve fitted subject_basis.npz and openxr68_to_gnm383.npz from capture.json if present.
+
+    # Auto-resolve fitted subject_basis.npz, fitter_vertex_groups.npz, and openxr68_to_gnm383.npz.
     if capture_dir is not None:
         cap_root = Path(capture_dir).resolve()
         meta_path = cap_root / "capture.json"
@@ -530,6 +532,10 @@ def load_rig_from_capture_or_gnm(
                 cand = cap_root / meta["subject_basis_file"]
                 if cand.is_file():
                     subject_basis = cand
+            if vertex_groups_dir is None and meta.get("vertex_groups_file"):
+                cand = cap_root / meta["vertex_groups_file"]
+                if cand.is_file() or cand.is_dir():
+                    vertex_groups_dir = cand
             if openxr_npz is None and meta.get("openxr_file"):
                 cand = cap_root / meta["openxr_file"]
                 if cand.is_file():
@@ -560,7 +566,17 @@ def load_rig_from_capture_or_gnm(
                 upper_face_mode_count=min(200, int(d["B_exp"].shape[0]) // 2),
                 device=device,
             )
+
+    discovered = discover_gnm_model()
+    if discovered is not None:
+        return GNMRig.from_gnm_npz(
+            discovered,
+            subject_basis_npz=subject_basis,
+            vertex_groups_dir=vertex_groups_dir,
+            openxr_npz=openxr_npz,
+            device=device,
+        )
     raise FileNotFoundError(
         "No google/GNM v4 model (`gnm_head.npz`) or `synthetic_rig.npz` available. "
-        "Supply --gnm-model or initialize a synthetic capture with `gaussian-head init-synthetic`."
+        "Supply --gnm-model, set GAUSSIAN_HEAD_GNM_MODEL, or run `gaussian-head init-synthetic`."
     )

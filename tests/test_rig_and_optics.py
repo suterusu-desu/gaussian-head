@@ -471,3 +471,42 @@ def test_real_official_google_gnm_v4_rig_integration() -> None:
     arch_u = audit_arch_rigidity(rig.V_rest_np, V.detach().numpy(), rig.upper_teeth_idx.numpy())
     arch_l = audit_arch_rigidity(rig.V_rest_np, V.detach().numpy(), rig.lower_teeth_idx.numpy())
     assert arch_u["passed"] and arch_l["passed"]
+
+
+def test_gnm_discovery_and_bundled_vertex_groups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from gaussian_head.dataset import load_rig_from_capture_or_gnm
+    from gaussian_head.manifest import discover_gnm_model, discover_gnm_vertex_groups_dir, doctor
+
+    fake_model = tmp_path / "gnm_head.npz"
+    fake_model.write_bytes(b"placeholder")
+    fake_vg = tmp_path / "fitter_vertex_groups.npz"
+    np.savez_compressed(fake_vg, eyelid_keepabove=np.array([1, 0, 1], dtype=np.uint8))
+
+    monkeypatch.setenv("GAUSSIAN_HEAD_GNM_MODEL", str(fake_model))
+    monkeypatch.setenv("GAUSSIAN_HEAD_GNM_VERTEX_GROUPS", str(fake_vg))
+    assert discover_gnm_model() == fake_model.resolve()
+    assert discover_gnm_vertex_groups_dir() == fake_vg.resolve()
+
+    doc = doctor()
+    assert "google_gnm" in doc["packages"]
+    assert doc["gnm_v4_model"]["present"] is True
+    assert doc["gnm_vertex_groups"]["present"] is True
+    assert "ready_for_gnm_v4_fit" in doc
+
+    # If real GNM v4 cache exists, verify bundled single-file fitter_vertex_groups.npz loads via capture.json.
+    if DEFAULT_GNM_V4_CACHE.is_file():
+        monkeypatch.delenv("GAUSSIAN_HEAD_GNM_MODEL", raising=False)
+        monkeypatch.delenv("GAUSSIAN_HEAD_GNM_VERTEX_GROUPS", raising=False)
+        cap_dir = tmp_path / "cap"
+        cap_dir.mkdir()
+        mask_17821 = np.zeros(17821, dtype=np.uint8)
+        mask_17821[[10, 20, 30]] = 1
+        np.savez_compressed(cap_dir / "fitter_vertex_groups.npz", custom_fitter_mask=mask_17821)
+        (cap_dir / "capture.json").write_text(
+            json.dumps({"format": "gaussian-head.capture/1", "vertex_groups_file": "fitter_vertex_groups.npz"}),
+            encoding="utf-8",
+        )
+        rig_loaded = load_rig_from_capture_or_gnm(cap_dir, device="cpu")
+        assert "custom_fitter_mask" in rig_loaded.G
+        assert int(rig_loaded.G["custom_fitter_mask"].sum()) == 3

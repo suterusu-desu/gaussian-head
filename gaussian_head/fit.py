@@ -1021,8 +1021,19 @@ def _fit_capture_official_gnm_v4(
     ).astype(np.float32)
     rot_deployed = cap_gaze_deg_to_gnm_rot4x3(gaze_out, R_orth) if calibrated_cameras else rot_out
 
-    # 9. Official OpenXRConversion v4 export + subject_basis.npz baking.
+    # 9. Official OpenXRConversion v4 export + subject_basis.npz + fitter vertex-groups handoff.
+    from .manifest import discover_gnm_vertex_groups_dir
+
     extra_save: dict[str, Any] = {}
+    if not calibrated_cameras:
+        if multiview_shared_pose:
+            trans_out = np.broadcast_to(
+                np.asarray(fitted.gnm.translation.value[0, 0, 0], dtype=np.float32), (n, 3)
+            ).copy()
+        else:
+            trans_out = np.asarray(fitted.gnm.translation.value[0, :, 0], dtype=np.float32)
+        extra_save["translation_m"] = trans_out
+
     openxr_adapter_path: Path | None = None
     if export_openxr:
         oxr_conv = openxr_conversion.OpenXRConversion.from_remote(
@@ -1042,6 +1053,20 @@ def _fit_capture_official_gnm_v4(
         openxr_adapter_path = _export_openxr_linear_adapter(
             oxr_conv, gnm_np, scale_mm, R_orth, ds.root / "openxr68_to_gnm383.npz"
         )
+
+    # Export installed google-gnm fitter vertex groups into a compact local capture bundle so
+    # slim PyTorch/CUDA environments without google-gnm/TensorFlow receive all official masks.
+    vg_bundle_path: Path | None = None
+    vg_src = discover_gnm_vertex_groups_dir()
+    if vg_src is not None and vg_src.is_dir():
+        vg_arrays: dict[str, np.ndarray] = {}
+        for p in sorted(vg_src.glob("*.npz")):
+            with np.load(p, allow_pickle=False) as d:
+                if p.stem in d.files:
+                    vg_arrays[p.stem] = (np.asarray(d[p.stem]) > 0.5).astype(np.uint8)
+        if vg_arrays:
+            vg_bundle_path = ds.root / "fitter_vertex_groups.npz"
+            np.savez_compressed(vg_bundle_path, **vg_arrays)
 
     # Bake fitted subject neutral mesh & expression basis in capture mm for Stage 1 training.
     V_subj_m = (
@@ -1090,6 +1115,8 @@ def _fit_capture_official_gnm_v4(
             dst.relative_to(ds.root).as_posix() if dst.is_relative_to(ds.root) else str(dst)
         )
         meta["subject_basis_file"] = subj_path.relative_to(ds.root).as_posix()
+        if vg_bundle_path is not None:
+            meta["vertex_groups_file"] = vg_bundle_path.relative_to(ds.root).as_posix()
         if openxr_adapter_path is not None:
             meta["openxr_file"] = openxr_adapter_path.relative_to(ds.root).as_posix()
         meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
@@ -1098,6 +1125,7 @@ def _fit_capture_official_gnm_v4(
         "backend": "gnm-v4",
         "fits_path": str(dst),
         "subject_basis_path": str(subj_path),
+        "vertex_groups_path": str(vg_bundle_path) if vg_bundle_path else None,
         "openxr_adapter_path": str(openxr_adapter_path) if openxr_adapter_path else None,
         "num_frames": n,
         "stages": [s.name for s in stages],

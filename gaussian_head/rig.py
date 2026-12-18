@@ -28,6 +28,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .manifest import discover_gnm_model, discover_gnm_vertex_groups_dir
+
 # Official Apache-2.0 google/GNM v4 eyeball anatomical markers (eyeball_collision.py).
 SCLERA_SIDE_INDICES: dict[str, tuple[int, int]] = {
     "left": (17094, 17067),
@@ -1099,11 +1101,19 @@ class GNMRig(nn.Module):
         G: dict[str, np.ndarray] = dict(
             zip((str(k) for k in m["vertex_group_names"]), m["vertex_groups"] > 0.5)
         )
-        if vertex_groups_dir is not None and Path(vertex_groups_dir).is_dir():
-            for p in sorted(Path(vertex_groups_dir).glob("*.npz")):
-                d = np.load(p, allow_pickle=False)
-                if p.stem in d.files:
-                    G[p.stem] = np.asarray(d[p.stem]) > 0.5
+        vg_source = discover_gnm_vertex_groups_dir(vertex_groups_dir)
+        if vg_source is not None:
+            if vg_source.is_dir():
+                for p in sorted(vg_source.glob("*.npz")):
+                    with np.load(p, allow_pickle=False) as d:
+                        if p.stem in d.files:
+                            G[p.stem] = np.asarray(d[p.stem]) > 0.5
+            elif vg_source.is_file():
+                with np.load(vg_source, allow_pickle=False) as d:
+                    for key in d.files:
+                        arr = np.asarray(d[key])
+                        if arr.ndim == 1 and arr.shape[0] == m["vertex_groups"].shape[-1]:
+                            G[str(key)] = arr > 0.5
 
         if subject_basis_npz is not None:
             s = np.load(subject_basis_npz, allow_pickle=False)

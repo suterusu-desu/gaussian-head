@@ -64,19 +64,20 @@ uv venv --python 3.12
 uv pip install -e ".[cuda,ui,dev]"
 ```
 
-### Official `google/GNM` v4 Fitter Environment (Optional)
+### Official `google/GNM` v4 Library Environment (Optional)
 
-Google's official Apache-2.0 `GNM` v4 package (`GLR-v4` 729-point landmarks, `GMR-v4` ViT-Large regressor, 17-loss `FirstOrderFitter`, and `OpenXRConversion`) runs on JAX/Optax. We recommend installing it in a dedicated sidecar venv or with `.[gnm-fit]`:
+`gaussian-head fit --backend gnm-v4` imports Google's official Apache-2.0 `google-gnm` Python library directly (`GLR-v4` 729-point landmarks, `GMR-v4` ViT-Large regressor, 17-loss `FirstOrderFitter`, and `OpenXRConversion`). Because `google-gnm` pulls in TensorFlow + JAX + LiteRT, install it directly from Git into a dedicated sidecar venv so your PyTorch/CUDA runtime stays lean and conflict-free:
 
 ```powershell
-uv pip install -e ".[gnm-fit]"
-# Install google/GNM following https://github.com/google/GNM
+uv venv .venv_gnm --python 3.12
+uv pip install --python .venv_gnm -e ".[gnm-fit]" "google-gnm[predict] @ git+https://github.com/google/GNM.git"
 ```
 
-When `google/GNM` downloads `gnm_head.npz` into your local GNM cache (typically `~/.cache/gnm/models/v4_0/gnm_head.npz`), initialize your private project with `--gnm-model`:
+`gaussian-head` auto-discovers `~/.cache/gnm/models/v4_0/gnm_head.npz` (or `GAUSSIAN_HEAD_GNM_MODEL` / `GNM_MODEL_PATH`) and automatically discovers the installed `google-gnm` library's `fitter/vertex_groups` without importing TensorFlow. During `fit --backend gnm-v4`, it also writes a compact `fitter_vertex_groups.npz` alongside `subject_basis.npz` and `openxr68_to_gnm383.npz` inside your capture directory (and registers all three in `capture.json`), so Stage 1 & Stage 2 in your slim PyTorch CUDA venv pick up every official GNM v4 mask with zero extra flags:
 
 ```powershell
-gaussian-head init ./my-head --name "Head Study 01" --gnm-model ~/.cache/gnm/models/v4_0/gnm_head.npz
+gaussian-head doctor
+gaussian-head init ./my-head --name "Head Study 01"
 ```
 
 ## 3. Recommended Training Recipe for Real Captures
@@ -99,7 +100,7 @@ gaussian-head fit ./my-head --capture ./my-capture --backend gnm-v4 --no-calibra
 gaussian-head fit ./my-head --capture ./my-capture --backend torch --steps 200 --device cuda
 ```
 
-When `--backend gnm-v4` finishes, it writes `gnm_v4_fits.npz` (with `expr`, `gaze_deg`, `identity`, `openxr68`), `openxr68_to_gnm383.npz`, and capture-mm `subject_basis.npz`, and registers all three in `capture.json` so `train-canonical` automatically starts from the fitted subject identity mesh.
+When `--backend gnm-v4` finishes, it writes `gnm_v4_fits.npz` (with `expr`, `gaze_deg`, `identity`, `openxr68`), `subject_basis.npz`, `fitter_vertex_groups.npz`, and `openxr68_to_gnm383.npz`, and registers all four in `capture.json` so `train-canonical` automatically starts from the fitted subject identity mesh and all official GNM v4 anatomical vertex groups.
 
 ### Step 2 — Stage 1 Canonical Volumetric 3DGS (`train-canonical`)
 

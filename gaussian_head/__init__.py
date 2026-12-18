@@ -47,6 +47,8 @@ _EXPORTS: dict[str, str] = {
     "MANIFEST_FILENAME": ".manifest",
     "MANIFEST_FORMAT": ".manifest",
     "SUPPORTED_MANIFEST_FORMATS": ".manifest",
+    "discover_gnm_model": ".manifest",
+    "discover_gnm_vertex_groups_dir": ".manifest",
     "doctor": ".manifest",
     "init_project": ".manifest",
     "inspect_project": ".manifest",

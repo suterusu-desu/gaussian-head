@@ -271,6 +271,58 @@ def _module_available(name: str) -> bool:
     return importlib.util.find_spec(name) is not None
 
 
+def discover_gnm_model(explicit_path: Path | str | None = None) -> Path | None:
+    """Locate an official `google/GNM` v4 `gnm_head.npz` without importing TensorFlow/JAX."""
+    if explicit_path is not None:
+        p = Path(explicit_path).expanduser()
+        if p.is_file():
+            return p.resolve()
+    for env_key in ("GAUSSIAN_HEAD_GNM_MODEL", "GNM_MODEL_PATH"):
+        val = os.environ.get(env_key)
+        if val:
+            p = Path(val).expanduser()
+            if p.is_file():
+                return p.resolve()
+    if DEFAULT_GNM_V4_CACHE.is_file():
+        return DEFAULT_GNM_V4_CACHE.resolve()
+    models_root = Path.home() / ".cache" / "gnm" / "models"
+    if models_root.is_dir():
+        for cand in sorted(models_root.glob("v4*/gnm_head.npz"), reverse=True):
+            if cand.is_file():
+                return cand.resolve()
+    return None
+
+
+def discover_gnm_vertex_groups_dir(explicit_path: Path | str | None = None) -> Path | None:
+    """Locate official `google/GNM` v4 fitter vertex groups (directory or bundled `.npz`).
+
+    Uses `importlib.util.find_spec("gnm")` so installing `google-gnm` as a standard Python
+    library automatically exposes its packaged fitter vertex groups without executing heavy
+    TensorFlow/JAX top-level imports.
+    """
+    if explicit_path is not None:
+        p = Path(explicit_path).expanduser()
+        if p.is_dir() or p.is_file():
+            return p.resolve()
+    env_val = os.environ.get("GAUSSIAN_HEAD_GNM_VERTEX_GROUPS")
+    if env_val:
+        p = Path(env_val).expanduser()
+        if p.is_dir() or p.is_file():
+            return p.resolve()
+    spec = importlib.util.find_spec("gnm")
+    if spec is not None:
+        roots: list[Path] = []
+        if spec.submodule_search_locations:
+            roots.extend(Path(loc) for loc in spec.submodule_search_locations)
+        elif spec.origin:
+            roots.append(Path(spec.origin).parent)
+        for root in roots:
+            cand = root / "prediction" / "data" / "fitter" / "vertex_groups"
+            if cand.is_dir():
+                return cand.resolve()
+    return None
+
+
 def doctor(project: Path | None = None) -> dict[str, Any]:
     """Report runtime capabilities for volumetric 3DGS head workflows (CPU-safe)."""
     has_numpy = _module_available("numpy")
@@ -278,8 +330,18 @@ def doctor(project: Path | None = None) -> dict[str, Any]:
     has_torch = _module_available("torch")
     has_gsplat = _module_available("gsplat")
     has_pyside6 = _module_available("PySide6")
+    has_gnm = _module_available("gnm")
+    has_jax = _module_available("jax")
+    has_optax = _module_available("optax")
     ffmpeg = shutil.which("ffmpeg")
     lease_env = os.environ.get("WORKBENCH_RUNTIME_LEASE")
+
+    gnm_pkg_info: dict[str, Any] = {"installed": has_gnm}
+    if has_gnm:
+        try:
+            gnm_pkg_info["version"] = importlib.metadata.version("google-gnm")
+        except Exception:  # pragma: no cover - editable/unpacked gnm package
+            gnm_pkg_info["version"] = "installed"
 
     torch_info: dict[str, Any] = {"installed": has_torch, "cuda_available": False}
     if has_torch and os.environ.get("CUDA_VISIBLE_DEVICES") != "-1":
@@ -299,8 +361,9 @@ def doctor(project: Path | None = None) -> dict[str, Any]:
         except Exception as exc:  # pragma: no cover
             torch_info["probe_error"] = str(exc)
 
-    gnm_cache_env = os.environ.get("GNM_MODEL_PATH")
-    gnm_candidate = Path(gnm_cache_env) if gnm_cache_env else DEFAULT_GNM_V4_CACHE
+    discovered_model = discover_gnm_model()
+    gnm_candidate = discovered_model if discovered_model is not None else DEFAULT_GNM_V4_CACHE
+    discovered_vg = discover_gnm_vertex_groups_dir()
     report: dict[str, Any] = {
         "format": MANIFEST_FORMAT,
         "python": sys.version.split()[0],
@@ -310,6 +373,9 @@ def doctor(project: Path | None = None) -> dict[str, Any]:
             "torch": torch_info,
             "gsplat": has_gsplat,
             "PySide6": has_pyside6,
+            "google_gnm": gnm_pkg_info,
+            "jax": has_jax,
+            "optax": has_optax,
         },
         "tools": {
             "ffmpeg": ffmpeg,
@@ -319,7 +385,12 @@ def doctor(project: Path | None = None) -> dict[str, Any]:
             "path": str(gnm_candidate),
             "present": gnm_candidate.is_file(),
         },
+        "gnm_vertex_groups": {
+            "path": str(discovered_vg) if discovered_vg is not None else None,
+            "present": discovered_vg is not None,
+        },
         "ready_for_cpu_math": has_numpy,
+        "ready_for_gnm_v4_fit": bool(has_gnm and has_jax and has_optax),
         "ready_for_gpu_render": bool(torch_info.get("cuda_available") and has_gsplat),
         "ready_for_studio_ui": has_pyside6,
     }
