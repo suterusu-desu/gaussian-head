@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from ..volumetric.optics import RestLight, integrate
+from ..volumetric.optics import RestLight, angular_radiance, integrate, view_rays
 from .wet_lids import archive, pose
 
 
@@ -31,20 +31,27 @@ class RestView:
     base: torch.Tensor
     residual: torch.Tensor
     confidence: torch.Tensor
+    reflected_slope: torch.Tensor
 
-    def combine(self, channels):
-        return self.residual.new_zeros(self.residual.shape).index_add_(
-            0, self.row, channels[self.slots] * self.weight
-        )
+    def errors(self, color):
+        delta = color - self.base
+        # A brightness change in diffuse radiance also changes incident throughput.
+        value = color.mean(1, keepdim=True).clamp(0.0, 1.0)
+        change = value - self.base.mean(1, keepdim=True).clamp(0.0, 1.0)
+        ray = delta[self.slots] - change[self.slots] * self.reflected_slope
+        return torch.zeros_like(self.residual).index_add_(0, self.row, ray * self.weight) - self.residual
 
     def evaluate(self, C):
         z = (C[:, self.ids] * self.basis[:, None, None]).sum(0)
         h = torch.tanh(z / 0.42)
         color = self.base + 0.42 * h * self.confidence
-        error = self.combine(color.clamp(0.0, 2.0) - self.base) - self.residual
+        bounded = color.clamp(0.0, 2.0)
+        error = self.errors(bounded)
         robust = error * torch.rsqrt(1.0 + (error / 0.047) ** 2)
-        slope = (1.0 - h.square()) * self.confidence * torch.where(color < 0.0, 0.01, 1.0)
-        adj = torch.zeros_like(color).index_add_(0, self.slots, robust[self.row] * self.weight)
+        slope = (1.0 - h.square()) * self.confidence * (color >= 0.0) * (color <= 2.0)
+        light = (robust[self.row] * self.reflected_slope).mean(1, keepdim=True)
+        adj = robust[self.row] - light * (bounded.mean(1, keepdim=True)[self.slots] <= 1.0)
+        adj = torch.zeros_like(color).index_add_(0, self.slots, adj * self.weight)
         gradient = self.basis[:, None, None] * (adj * slope)[None]
         return error.abs().mean(), gradient
 
@@ -96,6 +103,9 @@ def neutral_views(net, cap, transport):
     rest = net.lid_field.rest
     axis = RestLight.axis(rest)
     side = (A.x[gl, 0] > 4.0).long()
+    r = net.reflection
+    red, green = r.incident.param.tanh().unbind()
+    coupling = (1.046 + 0.223 * red) * (0.64 + 0.29 * green)
     views = []
     for i in orbit_ids(seq):
         W, K = [A.x.new_tensor(seq.scene[key][i]) for key in ("W", "K")]
@@ -121,6 +131,13 @@ def neutral_views(net, cap, transport):
         trust = (-q).exp() * alpha.square() * (3.0 - 2.0 * alpha)
         target = A.x.new_tensor(seq.image(seq.size + i))[y, x] / 255.0
         basis = torch.cat([W.new_ones(1), -W[2, :2]])
+        geometry, emission, _ = r.packet
+        direction = view_rays(torch.stack([x, y], 1).float() + 0.5, K, W)
+        # Evaluate each corneal cap once per pixel, then select the contributing one.
+        per_eye = torch.stack(
+            [angular_radiance(direction, torch.full_like(y, s), geometry, emission) for s in (0, 1)], 1
+        )
+        reflected_slope = per_eye[row, r.incident.eye[all_ids, 1].long()] * coupling
         views.append(
             RestView(
                 ids,
@@ -131,6 +148,7 @@ def neutral_views(net, cap, transport):
                 field[3][gl[ids]],
                 target - image[y, x],
                 trust[side[ids], None],
+                reflected_slope,
             )
         )
     return views

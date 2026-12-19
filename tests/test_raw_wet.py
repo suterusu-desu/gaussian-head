@@ -162,13 +162,43 @@ def test_rest_residual_optimizes_training_cameras_only():
     base = torch.full((3, 3), 0.38)
     unit = torch.ones(3, 1)
     a = wet_rest.RestView(
-        ids, ids, ids, unit, torch.tensor([1.0, 0.0, 0.0]), base, torch.full_like(base, 0.12), unit
+        ids,
+        ids,
+        ids,
+        unit,
+        torch.tensor([1.0, 0.0, 0.0]),
+        base,
+        torch.full_like(base, 0.12),
+        unit,
+        torch.full_like(base, 0.25),
     )
     C, errors = wet_rest.fit_residual([a], 3, steps=32)
     assert errors[1] < errors[0] * 0.15
     assert C[1:].count_nonzero() == 0
     with pytest.raises(ValueError, match="visible neutral"):
         wet_rest.fit_residual([], 3)
+
+
+def test_rest_gradient_includes_diffuse_reflection_coupling():
+    a = wet_rest.RestView(
+        torch.tensor([0, 1]),
+        torch.tensor([0, 0, 1]),
+        torch.tensor([0, 1, 0]),
+        torch.tensor([[0.33], [0.52], [0.80]]),
+        torch.tensor([1.0, -0.25, 0.12]),
+        torch.tensor([[0.08, 0.15, 0.23], [0.75, 0.53, 0.50]]),
+        torch.tensor([[0.02, 0.08, 0.09], [0.03, 0.07, 0.20]]),
+        torch.tensor([[0.75], [0.42]]),
+        torch.tensor([[0.1, 0.05, 0.09], [0.45, 0.20, 0.53], [0.08, 0.06, 0.04]]),
+    )
+    C = torch.full((3, 2, 3), 0.15, requires_grad=True)
+    _, actual = a.evaluate(C)
+    z = (C * a.basis[:, None, None]).sum(0)
+    color = (a.base + 0.42 * torch.tanh(z / 0.42) * a.confidence).clamp(0.0, 2.0)
+    errors = a.errors(color)
+    loss = 0.047**2 * (1.0 + (errors / 0.047) ** 2).sqrt().sum()
+    (expected,) = torch.autograd.grad(loss, C)
+    torch.testing.assert_close(actual, expected, atol=2.0e-7, rtol=1.0e-6)
 
 
 def test_measured_lid_archives_load_tension_and_respect_visibility(tmp_path):
