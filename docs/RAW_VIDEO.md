@@ -116,8 +116,17 @@ The build writes source hashes in `inputs.json`, local paths in
 | response, density, refine | Temporal response fitting, measured coverage and transfer to the dense field |
 | torso, capture, appearance, controls | Tracked shoulder poses, articulated mouth and optics, skin, neck and actor-specific controls |
 | oral, wet, likeness | Measured enamel and tongue, eyelid contact sheets, iris and corneal illumination, view-dependent hair, skin and neck response |
-| combine | Hash-checked calibration archives and strict reload of `final/actor.json` |
+| combine | Hash-checked calibration archives and strict reload of `combined/actor.json` |
+| refine_eyes | Joint temporal fit of the native lid, lens and illumination parameters, producing `final/actor.json` |
 | playback | Camera-matched render and optical-flow check for measured eyelid speed, yielding `playback/playback.json` |
+
+The upper end of the jaw control is calibrated on the articulated head.
+When a broad smile closes the lower arch excessively at full opening, the
+fit aims to retain 72% of the measured incisor excursion. This is a soft
+design target with a 6 mm correction cap. It also constrains wet opening,
+corner position, tongue, tooth intersections and chin movement. The
+additional axis is inactive at jaw values up to 79%, nonpositive smiles,
+strong puckers and full tongue extension.
 
 The three material fits work independently from `ready/actor.json`.
 The combiner checks that each uses the same actor, field, controls and driver.
@@ -127,6 +136,24 @@ Playback adjusts only the upper-face coefficients of recorded dynamic takes
 when measured motion, projected motion and rendered motion disagree. It sees
 all recorded frames and stays separate from actor training and live controls.
 Report its effect separately from registered evaluation.
+
+The final eye pass trains on single poses and adjacent exposures from the
+same take, including rapid gaze changes and lid motion. It matches changes
+in rendered RGB to the actual change in the recording. At observed points
+inside the open lids, it measures globe coverage through the full 3D field
+and penalizes occluding tissue. Only the existing lens, reflected light and
+lid parameters are updated. No extra per-frame input or new inference pass
+is needed. `final/used.json` records each training window. Keep the combined
+actor as a control and inspect closure, wet margins and reflections at
+oblique views. To test a previous combined actor, run in its build directory
+
+```sh
+python -m gaussian_head.raw.eye_motion final/actor.json capture.json --out trial
+python -m gaussian_head.raw.playback trial/actor.json capture.json --out trial-playback
+```
+
+This requires the matching combination receipt alongside the input actor.
+Never fit from the playback track.
 
 Use `--through STAGE` to stop after a stage. Resume with `--start NEXT`
 against the same manifest and output. Input hashes must still match.

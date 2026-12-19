@@ -214,6 +214,68 @@ def _companion(net, cap):
 
 
 @torch.no_grad()
+def balance_opening(net, c, crown, steps=60):
+    """Balance mandibular excursion against the wet opening during a broad smile."""
+    from ..volumetric.controls import _hinge_amount, _signed_smile
+
+    # Evaluate with the same signed effort and attenuation as the live rig.
+    probes = [(a, b) for a in (0.84, 0.90, 0.95, 1.0) for b in (0.25, 0.5, 0.75, 1.0)]
+    gain = torch.tensor([_hinge_amount(a, _signed_smile(a, b)) for a, b in probes], dtype=torch.float32)[
+        :, None
+    ]
+    base = torch.from_numpy(np.stack([c(jaw=a, smile=b)[0][:383] for a, b in probes]))
+    ref = body(net, base)
+    init = measure(net, ref)
+    extremes = body(net, torch.from_numpy(np.stack([c(jaw=t)[0][:383] for t in (0.0, 1.0)])))
+    target = measure(net, extremes)[:, 0]
+    drop = target[1] - target[0]
+    # For the fully open command keep roughly seven tenths of the measured
+    # lower incisor travel. This is a design target. Do not force a fixed
+    # mandible, change a smaller smile opening, or add more than 6 mm.
+    correction = (0.72 * drop + target[0] - init[-1, 0]).clamp(0.0, 6.0)
+    if correction < 0.1:
+        return c.d["jaw_companion"].copy()
+    r = net.A.r
+    x, y, z = r.V_rest_np.T
+    chin = r.G["skin_exterior"] & (abs(x - np.mean(x[r.G["lower_lip"]])) < 13) & (y > 96) & (z < -63)
+    if not chin.any():
+        raise ValueError("No lower chin vertices")
+    jaw = torch.from_numpy(c.d["jaw_companion"])
+    # Keep corner, lip and aperture targets unchanged as the mandible descends.
+    # Only the 150 lower-expression modes can change. The tongue has separate controls.
+    targets = init.clone()
+    targets[:, 0] += correction * gain[:, 0]
+    targets[:, 1] += correction * gain[:, 0] * 0.30
+    chin_target = ref[:, chin, 1].mean(1) + 0.79 * correction * gain[:, 0]
+    weights = torch.tensor([1.9, 0.15, 1.05, 0.29, 0.49, 0.58, 0.28, 0.14, 0.18])
+    envelope = crown.violation(ref)
+    exterior = r.G["skin_exterior"] & (y < 77)
+
+    def loss(delta):
+        pose = base + F.pad(gain * delta, (200, 33))
+        v = body(net, pose)
+        metric = measure(net, v)
+        fit = ((metric - targets).square() * weights).sum()
+        face = (v[:, exterior] - ref[:, exterior]).square().mean((1, 2))
+        tracking = (v[:, chin, 1].mean(1) - chin_target).square().sum()
+        limits = (pose[:, 200:350].abs() - 3.48).relu().square().sum()
+        tongue = (v[:, r.G["tongue"]] - ref[:, r.G["tongue"]]).square().mean((1, 2))
+        pressure = (crown.violation(v) - envelope).relu()
+        return (
+            fit
+            + tracking
+            + 6.0 * face.sum()
+            + 0.09 * tongue.sum()
+            + 0.042 * delta.square().sum()
+            + 52.0 * limits
+            + 2.5 * pressure.sum()
+        )
+
+    axis = solve(loss, (150,), steps)
+    return (jaw + F.pad(axis, (0, 32))).numpy()
+
+
+@torch.no_grad()
 def lower_controls(ctx, cap, actions, *, net=None, jaw_steps=82, bridge_steps=75, lateral_steps=5):
     """Fit the nine lower-control arrays. Pass a restored CPU Dental model to reuse its weights."""
     from .lower_purse import purse
@@ -236,6 +298,7 @@ def lower_controls(ctx, cap, actions, *, net=None, jaw_steps=82, bridge_steps=75
     fields.update(lip_pressure=pressure, jaw_companion=_companion(net, cap))
     c.d.update(fields, signed_effort=True)
     fields["lateral_axes"] = lateral(net, c, cap, crown, lateral_steps)
+    fields["jaw_companion"] = balance_opening(net, c, crown)
     if not all(np.isfinite(a).all() for a in fields.values()):
         raise FloatingPointError("Non-finite lower-face controller")
     return fields

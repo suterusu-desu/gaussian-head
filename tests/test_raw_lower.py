@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.lower import _controller, bank, lower_controls
+from gaussian_head.raw.lower import _controller, balance_opening, bank, lower_controls
 from gaussian_head.raw.lower_contact import Bite, Crown, body, measure
 from gaussian_head.volumetric.base_rig import RegionalMLP
 from gaussian_head.volumetric.response import Dental, Map, neighborhood
@@ -116,6 +116,31 @@ def test_contact_is_differentiable_and_articulation_changes_height():
     loss = (heights[:, 0] + crown.violation(v) + stop.cost(v)).sum()
     grad, = torch.autograd.grad(loss, e)
     assert torch.isfinite(grad).all() and grad[:, 200].abs().min() > .1
+
+
+def test_full_opening_fit_keeps_wet_gap_and_leaves_small_openings_alone():
+    net, actions = _fixture()
+    # The lower arch rises into the soft tissue while the lower lip stays down.
+    actions["laugh"][200] = 0.
+    actions.update(jaw_companion=np.zeros(182, "f"), signed_effort=True)
+    initial = _controller(actions)
+    original = torch.get_num_threads()
+    try:
+        torch.set_num_threads(2)
+        companion = balance_opening(net, initial, Crown(net), steps=12)
+    finally:
+        torch.set_num_threads(original)
+    changed = _controller(dict(actions, jaw_companion=companion))
+    before, after = [c(jaw=1., smile=1.)[0] for c in (initial, changed)]
+    np.testing.assert_array_equal(before[:200], after[:200])
+    np.testing.assert_array_equal(before[350:], after[350:])
+    with torch.no_grad():
+        pair = measure(net, body(net, torch.from_numpy(np.stack([before, after]))))
+    assert pair[1, 0] > pair[0, 0] + 2.
+    assert abs(pair[1, 2] - pair[0, 2]) < .3
+    for q in (dict(jaw=.79, smile=1.), dict(jaw=1., smile=-1.),
+              dict(jaw=1., smile=1., pucker=.7), dict(jaw=1., smile=1., tongue=1.)):
+        np.testing.assert_array_equal(initial(**q)[0], changed(**q)[0])
 
 
 def test_full_lower_fit_nonzero_and_scoped_to_mouth():

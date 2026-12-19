@@ -198,7 +198,17 @@ def eyelid_controls(ctx, cap, actions):
     """Return six action-bank additions for the calibrated 200-D upper response."""
     if any(key in actions for key in ("blink_arc", "blink_follow", "blink_contact")):
         raise ValueError("Expected the base controls before lid calibration")
-    shape = Shape(load_geometry(ctx))
+    # The CPU solver differentiates repeated indices on the lid mesh.
+    # Small changes in reduction order alter the quasi-Newton line search.
+    previous = torch.get_num_threads()
+    try:
+        torch.set_num_threads(1)
+        return _fit_lids(Shape(load_geometry(ctx)), cap, actions)
+    finally:
+        torch.set_num_threads(previous)
+
+
+def _fit_lids(shape, cap, actions):
     partial, sealed = squint(shape, actions)
     result = {
         "blink_arc": arc(cap, shape, actions),

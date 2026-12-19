@@ -188,9 +188,10 @@ def steps(d):
         ],
         "controls": [RAW + "controls", "finish/actor.json", "capture.json", "--out", "ready"],
         **{
-            name: [RAW + "finish", name, "ready/actor.json", "capture.json", "--out", "final"]
+            name: [RAW + "finish", name, "ready/actor.json", "capture.json", "--out", "combined"]
             for name in ("oral", "wet", "likeness", "combine")
         },
+        "refine_eyes": [RAW + "eye_motion", "combined/actor.json", "capture.json", "--out", "final"],
         "playback": [RAW + "playback", "final/actor.json", "capture.json", "--out", "playback"],
     }
 

@@ -55,6 +55,22 @@ def _actions():
     return d
 
 
+def test_calibration_scopes_serial_reductions_even_on_failure(monkeypatch):
+    import torch
+    from gaussian_head.raw import eyelids
+
+    threads = torch.get_num_threads()
+
+    def stop(ctx):
+        assert torch.get_num_threads() == 1
+        raise ValueError("test interruption")
+
+    monkeypatch.setattr(eyelids, "load_geometry", stop)
+    with pytest.raises(ValueError, match="test interruption"):
+        eyelids.eyelid_controls(None, None, {})
+    assert torch.get_num_threads() == threads
+
+
 def test_release_detects_training_event_and_ignores_test_event():
     gaps = np.ones((240, 2)) * 20
     gaps[130:146] = 0

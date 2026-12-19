@@ -72,15 +72,26 @@ def _coupling_apply(D: dict, e: np.ndarray, j: float, s: float) -> np.ndarray:
     return out
 
 
-def _hinge_apply(e: np.ndarray, axis: np.ndarray, j: float, s: float, p: float = 0.0, tongue: float = 0.0) -> np.ndarray:
+def _signed_smile(j: float, s: float) -> float:
+    return lerp(s, _smooth_signed(s), _ease_f((j - 0.55) / 0.36))
+
+
+def _hinge_amount(j: float, s: float, p: float = 0.0, tongue: float = 0.0) -> float:
     if s <= 0.0 or j <= 0.79 or p >= 0.70 or tongue >= 1.0:
-        return e
+        return 0.0
     t = (j - 0.79) / 0.21
     opening = t * t * (2.0 - t)
     smile = s * s * (2.0 - s)
     free = (1.0 - _ease_f(p / 0.70)) * (1.0 - _ease_f(tongue))
+    return opening * smile * free
+
+
+def _hinge_apply(e: np.ndarray, axis: np.ndarray, j: float, s: float, p: float = 0.0, tongue: float = 0.0) -> np.ndarray:
+    amount = _hinge_amount(j, s, p, tongue)
+    if amount == 0.0:
+        return e
     y = e.copy()
-    y[200:382] += axis * (opening * smile * free)
+    y[200:382] += axis * amount
     return y
 
 
@@ -286,8 +297,7 @@ class VolumetricController:
         pos = lambda t: max(t, 0.0)
         j = max(q["jaw"], 0.51 * q["tongue"])
         if bool(D.get("signed_effort", False)):
-            t = min(1.0, max(0.0, (j - 0.55) / 0.36))
-            q["smile"] = lerp(q["smile"], _smooth_signed(q["smile"]), t * t * (3.0 - 2.0 * t))
+            q["smile"] = _signed_smile(j, q["smile"])
         s = q["smile"]
         p = q["pucker"]
         a = curve(j, [0.0, 0.42, 1.0], [self.zero, D["jaw_mid"], D["jaw_full"]])
