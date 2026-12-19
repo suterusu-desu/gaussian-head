@@ -43,7 +43,9 @@ uv pip install -e ".[raw,cuda,ui,review]"
 Provide [GNM v4 and GNM Prediction](https://github.com/google/GNM/tree/main/gnm/prediction)
 including its head model, landmarks, vertex groups, OpenXR converter, GLR
 and GMR. Install Gaussian Head in the Prediction environment as well if
-using a separate interpreter. Prediction uses its official loader and
+using a separate interpreter. Install LiteRT in each environment for its
+own Python version. Avoid putting native dependencies from one interpreter
+on a shared `PYTHONPATH`. Prediction uses its official loader and
 cache. Allow the model downloads or populate that cache beforehand.
 Use the same v4 head in both environments. The face landmark LiteRT model
 must take float32 RGB crops of shape `[1,256,256,3]` and return 478 XYZ

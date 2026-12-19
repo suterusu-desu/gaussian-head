@@ -31,6 +31,24 @@ def test_two_fits_cannot_silently_reset_parent_or_each_other():
         difference(before, {"bias": torch.tensor([2.0])})
 
 
+def test_delta_compares_detached_cpu_values_before_recording_changes():
+    class Fitted:
+        def __init__(self, value):
+            self.value = torch.tensor([value], requires_grad=True)
+
+        def detach(self):
+            return self
+
+        def cpu(self):
+            return self.value.detach()
+
+    before = {"bias": torch.ones(1), "keep": torch.ones(1)}
+    delta = difference(before, {"bias": Fitted(2.0), "keep": Fitted(1.0)})
+    assert set(delta) == {"bias"}
+    assert delta["bias"].device.type == "cpu" and not delta["bias"].requires_grad
+    assert delta["bias"].item() == 2.0
+
+
 def test_lid_marker_blocks():
     data = np.arange(36.0).reshape(3, 2, 6)
     x = np.arange(18.0).reshape(3, 6)

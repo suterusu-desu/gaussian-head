@@ -41,16 +41,18 @@ def difference(original, updated):
     if missing:
         raise ValueError(f"Lost model state: {sorted(missing)}")
     delta = {}
-    for k, value in updated.items():
+    for k, tensor in updated.items():
+        # The saved checkpoint is loaded on CPU. The fitted state can still be on CUDA.
+        value = tensor.detach().cpu()
         if k in original:
-            old = original[k]
+            old = original[k].detach().cpu()
             if old.dtype != value.dtype or old.shape != value.shape:
                 raise ValueError(f"Unexpected replacement of {k}")
             if torch.equal(old, value):
                 continue
         if not torch.isfinite(value).all():
             raise ValueError(f"Invalid extension state for {k}")
-        delta[k] = value.detach().cpu().clone()
+        delta[k] = value.clone()
     return delta
 
 
