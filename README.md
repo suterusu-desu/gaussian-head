@@ -2,6 +2,18 @@
 
 A native volumetric Gaussian head renderer, calibrated capture tools and interactive Qt viewer built on anatomical [google/GNM v4](https://github.com/google/GNM). Keep actor data, training inputs, model weights and review media in a private folder outside Git.
 
+## Build a new actor from footage
+
+For the two-orbit, five-performance, four-hold capture protocol, start with
+[reconstruction from raw video](docs/RAW_VIDEO.md). The build command
+solves the cameras and identity, fits a free Gaussian cloud, registers
+motion with Google GNM Prediction, then trains and calibrates the actor.
+
+```powershell
+python -m gaussian_head.raw ../private/footage.json --out ../private/run
+gaussian-head volumetric-studio ../private/run/ready/actor.json --tracks ../private/run/capture.json
+```
+
 ## Start with the full actor
 
 Use the **volumetric** commands for a calibrated head. They load the actual response, optical transport, mouth, skin, shoulder and expression controls from the supplied archives. A separate small synthetic example below exercises the basic pipeline.

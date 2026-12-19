@@ -201,6 +201,9 @@ def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh
     write_npz(out / "fused.npz", **fit)
     print("Fitting SH3", len(fit["x"]), flush=True)
     targets = np.load(matte, mmap_mode="r") if matte else frames
+    # The combined training array ends with both neutral orbits in camera order.
+    if len(targets) == 1152 + len(frames):
+        targets = targets[1152:]
     if targets.shape[:3] != frames.shape[:3] or targets.shape[3:] not in ((3,), (4,)) or targets.dtype != np.uint8:
         raise ValueError("Expected RGB or straight RGBA matte frames with neutral dimensions")
     full = upgrade_freespace_sh3(fit, W, K, targets, bg_rgb=BG if matte else (background,) * 3,

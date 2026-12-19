@@ -133,9 +133,10 @@ held-view sets and a neutral orbit. Each held matte needs its corresponding fit.
 }
 ```
 
-The inputs represent already calibrated observations. Preparing raw videos,
-mattes, tracked poses, stage-two attachment and actor-specific calibration
-archives is separate work. The repository contains no actor data.
+These stage commands take calibrated observations. The [raw video
+builder](RAW_VIDEO.md) generates the observations, geometry and training
+parents directly from the prescribed footage. The repository contains no
+actor data.
 
 | Input | Layout |
 | --- | --- |
@@ -165,10 +166,11 @@ The full optics stage needs calibrated `ocular_pigment` (ordered `ids` and
 `ocular_irradiance` (scleral network state, `index`, `confidence`) along
 with the other optics dependencies. `mentalis_surface` is mounted for jaw
 training when available. Pass `torso=cap.torso` to `train_cervical` or provide
-its calibrated torso and shoulder archives. Preserve the original complete
-control bank and extension archives for deployed playback. The experimental
-control calibration utility covers a subset of controls and cannot recreate
-the complete bank.
+its calibrated torso and shoulder archives. The standalone
+`calibrate_actor_controls` utility supplies the initial control vectors.
+`gaussian_head.raw.controls` adds the actor's learned brow, eyelid,
+cheek, jaw and lip interactions. Use the resulting archives only with the
+matching trained checkpoint.
 
 Keep trained stages and calibration archives paired with their own topology.
 Review complete synchronized uncropped clips and fixed-camera rest, intermediate

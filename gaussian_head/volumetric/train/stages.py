@@ -254,7 +254,7 @@ def train_articulate(
     z_idx = np.arange(seq.size)
     valid = np.flatnonzero(~seq.check)
     gaze_hi = np.flatnonzero(
-        (~seq.check) & ((z_idx >= 1350) | ((z_idx < seq.dyn_size) & (np.linalg.norm(D.g[: seq.size].cpu().numpy(), axis=1) > 18.0)))
+        (~seq.check) & ((z_idx >= seq.ranges[-1][0]) | ((z_idx < seq.dyn_size) & (np.linalg.norm(D.g[: seq.size].cpu().numpy(), axis=1) > 18.0)))
     )
     pools = [fold, subtle, gaze_hi, seq.training(5), valid, D.neutral]
 

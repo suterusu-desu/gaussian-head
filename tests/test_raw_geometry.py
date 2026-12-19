@@ -7,6 +7,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from gaussian_head.raw.geometry import align_similarity, project, register_surface, triangulate
+from gaussian_head.raw.geometry_eyes import calibrate_spacing, spacing_shift
 from gaussian_head.raw.geometry_landmarks import MESH_TO_68, observed_anchors
 from gaussian_head.raw.subject import fit_subject
 from gaussian_head.raw.subject_fit import initialize
@@ -80,6 +81,32 @@ def test_neutral_lift_responds_to_depth_and_shields_contact():
     assert np.median(shell[:, 2] - v[:, 2]) < -.5
     assert np.abs(lift[40]) < np.median(np.abs(lift))
     assert np.abs(lift).max() <= 2.4
+
+
+def test_iris_spacing_rejects_common_gaze_and_moves_only_isolated_globes():
+    W, K = cameras(51)
+    eyes = np.array([[-31., 0., -86.], [31., 0., -86.]])
+    change = np.array([[-1.4, 0., 0.], [1.4, 0., 0.]])
+    pixels = project(eyes + change, W, K) + [8., -5.]
+    shift, _ = spacing_shift(eyes, pixels, W, K)
+    np.testing.assert_allclose(shift, change, atol=1e-6)
+    with pytest.raises(ValueError, match="ordering"):
+        spacing_shift(eyes, pixels[:, ::-1], W, K)
+    mask = np.eye(3, dtype=bool)
+    actor = dict(v=np.vstack([eyes, [0., 0., -88.]]), joints=eyes.copy(), residual=np.zeros((3, 3)))
+    groups = dict(right_eye=mask[0], left_eye=mask[1], eyes=~mask[2], skin_exterior=mask[2], pupils=~mask[2])
+    model = dict(triangles=np.empty((0, 3), int), joint_regressor=np.eye(3)[:2])
+    xy = np.zeros((len(W), 478, 2))
+    xy[:, [468, 473]] = pixels
+    xy[:, [469, 474], 0] = 16
+    xy[:, [145, 374], 1] = 14
+    held = len(W) // 2
+    xy[held, 468] += 100
+    stats = calibrate_spacing(actor, model, groups, dict(xy=xy), np.arange(len(W)) != held, W, K, .5)
+    np.testing.assert_allclose(actor["v"][:2], eyes + change * .5, atol=1e-6)
+    np.testing.assert_allclose(actor["joints"], actor["v"][:2])
+    np.testing.assert_allclose(actor["v"][2], [0., 0., -88.])
+    assert stats["fitted_median_px"] < stats["applied_median_px"] < stats["initial_median_px"]
 
 
 def test_create_subject_from_synthetic_calibration(tmp_path):
