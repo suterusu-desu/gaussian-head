@@ -10,7 +10,17 @@ from pathlib import Path
 import numpy as np
 
 from ..volumetric.train.capture import RegisteredCapture
+from ..volumetric.train.data import SplitSpec
 from .prediction import segments
+
+
+def review_ranges(split):
+    """The RGB array places the orbit after the takes. Pose rows there are stereo."""
+    takes = [
+        {"name": f"Take {i}", "start": int(a), "count": int(b - a)}
+        for i, (a, b) in enumerate(split.segments, 1)
+    ]
+    return dict(takes=takes, orbit_start=int(split.segments[-1][1]), fps=24)
 
 
 def manifest(folder, driver, output, torso=None):
@@ -33,6 +43,7 @@ def manifest(folder, driver, output, torso=None):
         motion_dir="motion",
     )
     data = {k: rel(root / v) for k, v in names.items()}
+    data.update(review_ranges(SplitSpec()))
     data["driver"] = rel(driver)
     if torso is not None:
         data["torso"] = rel(torso)

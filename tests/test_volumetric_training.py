@@ -45,6 +45,25 @@ def _capture(tmp_path):
     return path
 
 
+def test_raw_manifests_play_back_all_performances_and_orbit(tmp_path):
+    from gaussian_head.raw.registration import review_ranges
+    from gaussian_head.volumetric.studio_tracks import Captures
+
+    path = _capture(tmp_path)
+    source = RegisteredCapture.from_json(path)
+    data = json.loads(path.read_text())
+    data.update(review_ranges(source.sequence.split))
+    path.write_text(json.dumps(data))
+    player = Captures(path)
+    assert [(t.count, t.start, t.neutral) for t in player.tracks] == [
+        (2, 0, False), (2, 2, False), (2, 4, True)
+    ]
+    for tr in player.tracks:
+        for i in range(tr.count):
+            np.testing.assert_array_equal(player.source(tr, i), source.sequence.image(tr.start + i))
+            assert player.pose(tr, i)[0].shape == (383,)
+
+
 def test_prediction_overrides_only_the_selected_take(tmp_path):
     cap = RegisteredCapture.from_json(_capture(tmp_path))
     before = cap.e.copy(), cap.g.copy()

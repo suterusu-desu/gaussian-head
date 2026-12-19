@@ -21,6 +21,7 @@ from ..volumetric.base_rig import OfficialGNMRig, upper_basis
 from ..volumetric.context import AssetContext
 from ..volumetric.train.capture import RegisteredCapture
 from .pipeline import _write
+from .registration import review_ranges
 
 
 def lk(a, b, pts, radius):
@@ -348,6 +349,7 @@ def adjust(ctx, cap, rgb, output):
         torso = out / "torso.npy"
         np.save(torso, cap.torso)
     meta = asdict(S.paths)
+    meta.update(review_ranges(S.split))
     meta.update(driver=corrected.resolve(), purpose="playback", torso=torso.resolve() if torso else None)
     _write(out / "playback.json", meta)
     RegisteredCapture.from_json(out / "playback.json")
