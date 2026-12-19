@@ -7,10 +7,16 @@ import pytest
 import torch
 
 from gaussian_head.raw import wet_lids, wet_light, wet_rest, wet_stroma
+from gaussian_head.raw.likeness_transport import Transport
+from gaussian_head.volumetric.base_rig import CORNEAL_APEX_INDEX
+from gaussian_head.volumetric.context import AssetContext
 from gaussian_head.volumetric.eyelids import Tension
+from gaussian_head.volumetric.loader import _attach_extensions
 from gaussian_head.volumetric.optics import (
     Beam,
+    Incident,
     Prism,
+    Sclera,
     Sky,
     angular_radiance,
     view_rays,
@@ -153,6 +159,69 @@ def test_native_transport_checks_both_mass_and_premultiplied_rgb():
         wet_stroma.verify(row, ix, alpha, colors.flip(0), expected)
 
 
+def test_globe_record_uses_native_foreground_occlusion_and_discards_ambiguous_rays():
+    geo, _, r, _ = _fixture()
+    V = torch.zeros(max(CORNEAL_APEX_INDEX.values()) + 1, 3)
+    V[:, 2] = 100.0
+    V[list(CORNEAL_APEX_INDEX.values()), 2] = 90.0
+    rim = torch.arange(36).view(2, 2, 9)
+    V[rim[:, 0], 1] = -4.0
+    V[rim[:, 1], 1] = 4.0
+    rig = SimpleNamespace(V_rest=V, eye_rim_tensors=rim)
+    a = SimpleNamespace(
+        x=torch.tensor([[0.0, 0.0, 85.0], [0.0, 0.0, 90.0], [25.0, 0.0, 90.0]]),
+        globe=torch.tensor([1, 2]),
+        eye_r=torch.tensor([1]),
+        r=rig,
+    )
+    r.incident = Incident(a)
+    r.scleral = Sclera(a, prepare=True)
+    r.packet = (geo, None, None)
+    net = SimpleNamespace(A=a, reflection=r)
+    meta = {
+        "tile_size": 4,
+        "isect_offsets": torch.zeros(1, 1, 1, dtype=torch.int32),
+        "flatten_ids": torch.tensor([0, 1], dtype=torch.int32),
+        "means2d": torch.zeros(1, 3, 2),
+        "conics": torch.zeros(1, 3, 3),
+        "opacities": torch.tensor([[0.25, 0.7, 0.0]]),
+    }
+    rgb = torch.tensor([[0.2, 0.1, 0.5], [0.6, 0.4, 0.2], [0.9, 0.9, 0.9]])
+    mass = 0.75 * 0.7
+    image = (0.25 * rgb[0] + mass * rgb[1]).expand(3, 4, 3)
+    aux = torch.zeros(3, 4, 6)
+    aux[:, :, 2] = mass
+    aux[:, :, 3:] = mass * rgb[1]
+    aux[0, 0, 1] = 0.04
+    aux[0, 1, 2] = 0.03
+    sample = {
+        "xy": np.indices((3, 4))[::-1].reshape(2, -1).T.copy(),
+        "eye": np.zeros(12, dtype=int),
+        "region": np.full(12, 3),
+        "photo": np.ones(12),
+        "rgb": image.reshape(-1, 3).numpy(),
+    }
+    chart = torch.tensor([[0.0, 0.0, 5.0, 5.0, 10.0]]).repeat(2, 1)
+    frame = wet_stroma.record(
+        net,
+        sample,
+        (a.x, None, None, rgb),
+        V,
+        torch.eye(4),
+        torch.eye(3),
+        image,
+        aux,
+        meta,
+        Transport(a, a.globe),
+        chart,
+        1.0,
+    )
+    assert frame.features.shape == (1, 31) and torch.isfinite(frame.features).all()
+    assert frame.uid.tolist() == [0] and len(frame.alpha) == 10
+    torch.testing.assert_close(frame.background, (0.25 * rgb[0]).expand(10, 3))
+    torch.testing.assert_close(frame.alpha, torch.full((10, 1), mass))
+
+
 def test_rest_residual_optimizes_training_cameras_only():
     W = np.tile(np.eye(4), (3, 1, 1))
     W[0, 2, 0], W[2, 2, 0] = -0.25, 0.25
@@ -233,11 +302,41 @@ def test_measured_lid_archives_load_tension_and_respect_visibility(tmp_path):
     ids = wet_lids.support(net)
     data = {"ids": ids.numpy(), "V": V[:-1], "material": np.zeros((9, len(ids), 16), "f")}
     paths = [tmp_path / f"{k}.npz" for k in ("sheets", "novelty", "contact", "domain", "pitch")]
+    hashes = {}
     for path, values in zip(
         paths, [{**data, "codes": codes, "rest": x[ids].numpy()}, p, data, d, data], strict=True
     ):
-        assert len(wet_lids.archive(path, **values)) == 64
+        hashes[path.stem] = wet_lids.archive(path, **values)
+        assert len(hashes[path.stem]) == 64
     tension = Tension(net, *paths)
     assert tension.outer.shape == (9, 2, 192, 3)
     score, _ = tension.assess(torch.from_numpy(V[-1]))
     assert torch.max(score) < 0.02
+    a.ctx = AssetContext(
+        calibration={
+            f"ocular_{k}": path
+            for k, path in zip(("sheets", "novelty", "contact", "domain", "pitch"), paths, strict=True)
+        }
+    )
+    a.o = torch.ones(len(x))
+    a.c = torch.full_like(x, 0.25)
+    net.fmt = {}
+    span = {
+        "wet/central-sheets.npz": hashes["sheets"],
+        "wet/blink-contact.npz": hashes["contact"],
+        "wet/coverage-domain.npz": hashes["domain"],
+        "steer/novelty.npz": hashes["novelty"],
+    }
+    _attach_extensions(
+        net,
+        {
+            "tension": {"span": span, "pitch": hashes["pitch"]},
+            "strand": True,
+            "lash_guard": True,
+            "pin": True,
+            "lamina": "lift",
+        },
+        {},
+    )
+    assert torch.equal(net.planes.outer, tension.outer)
+    assert net.lamina.mode == "lift" and len(net.strands.ids) == len(net.lash_guard.ids)
