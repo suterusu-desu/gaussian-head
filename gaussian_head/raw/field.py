@@ -1,0 +1,55 @@
+"""Reconstruct a new free cloud, attach it and fit a parent checkpoint."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import torch
+
+from ..volumetric.context import AssetContext
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="mode", required=True)
+    cloud = actions.add_parser("cloud", help="Fit unconstrained volumetric SH3 Gaussians")
+    attach = actions.add_parser("attach", help="Bind the fitted field and resample moving tissue")
+    parent = actions.add_parser("parent", help="Fit local geometry and block-diagonal expression charts")
+    for p in (cloud, attach, parent):
+        p.add_argument("actor", type=Path)
+        p.add_argument("--out", type=Path, required=True)
+    for p in (cloud, attach):
+        p.add_argument("scene", type=Path)
+        p.add_argument("neutral", type=Path)
+    cloud.add_argument("--matte", type=Path, help="Straight RGBA or RGB over charcoal")
+    cloud.add_argument("--steps", type=int, default=4290)
+    cloud.add_argument("--fusion-epochs", type=int, default=10)
+    cloud.add_argument("--sh-epochs", type=int, default=8)
+    cloud.add_argument("--background", type=float, default=0.802)
+    attach.add_argument("--captures", type=Path, help="Calibrated stereo fits and mattes beside scene.npz by default")
+    parent.add_argument("captures", type=Path)
+    parent.add_argument("--align", type=int, default=400)
+    parent.add_argument("--stage1", type=int)
+    parent.add_argument("--stage2", type=int)
+    parent.add_argument("--resume", action="store_true", help="Resume from completed stage1.pt")
+    args = parser.parse_args(argv)
+    ctx = AssetContext.from_json(args.actor)
+    torch.set_num_threads(3)
+    if args.mode == "cloud":
+        from .field_cloud import run_cloud
+
+        run_cloud(ctx, args.scene, args.neutral, args.out, matte=args.matte, steps=args.steps,
+                  fusion=args.fusion_epochs, sh=args.sh_epochs, background=args.background)
+    elif args.mode == "attach":
+        from .field_attach import run_attach
+
+        run_attach(ctx, args.scene, args.neutral, args.out, args.captures)
+    else:
+        from .field_train import run_parent
+
+        run_parent(ctx, args.captures, args.out, align=args.align, stage1=args.stage1,
+                   stage2=args.stage2, resume=args.resume)
+
+
+if __name__ == "__main__":
+    main()

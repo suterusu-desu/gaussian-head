@@ -1,0 +1,227 @@
+"""CPU regressions for cloud growth, parent fitting and volumetric restoration."""
+
+from collections import defaultdict
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import torch
+
+from gaussian_head.raw.field_attach import _inside, _photo, _sample
+from gaussian_head.raw.field_cloud import _grow, read_scene, write_npz
+from gaussian_head.raw.field_delta import BlockDiagonalDeltas
+from gaussian_head.raw.field_densify import BindingDensifier
+from gaussian_head.raw.field_model import SurfHeadAvatar, deform_2d_surfels_exact
+from gaussian_head.raw.field_train import DatasetBank, _save
+from gaussian_head.volumetric import base_rig
+from gaussian_head.volumetric.train.canonical_stage import seed_canonical
+from gaussian_head.volumetric.train.data import SplitSpec
+
+
+def test_scene_uses_mm_and_single_calibration(tmp_path):
+    path = tmp_path / "scene.npz"
+    frames = tmp_path / "n.npy"
+    W = np.eye(4)[None]
+    W[:, 2, 3] = 1100.0
+    write_npz(
+        path, W=W, K=np.eye(3), xyz=np.ones((6, 3)), rgb=np.zeros((6, 3), np.uint8)
+    )
+    np.save(frames, np.zeros((1, 720, 720, 3), np.uint8))
+    w, k, x, c, im = read_scene(path, frames)
+    assert w[0, 2, 3] == 1100 and k.shape == (1, 3, 3) and x.shape == c.shape == (6, 3)
+    assert im.dtype == np.uint8
+    with pytest.raises(ValueError, match="Invalid array"):
+        write_npz(path, x=np.array([np.inf]))
+    assert np.load(path)["W"][0, 2, 3] == 1100
+
+
+def test_free_split_conserves_center_and_inherits_optimizer():
+    params = [
+        torch.zeros(6, 3),
+        torch.tensor([[1.0, 0, 0, 0]]).repeat(6, 1),
+        torch.tensor([[0.001, 0.004, 0.002]]).repeat(6, 1).log(),
+        torch.zeros(6),
+        torch.zeros(6, 3),
+    ]
+    opt = torch.optim.Adam([{"params": [t.requires_grad_()]} for t in params], lr=0)
+    sum(t.sum() for t in params).backward()
+    opt.step()
+    old = params[0]
+    moments = opt.state[old]["exp_avg"].clone()
+    scores = torch.ones(6, 2)
+    scores[2, 0] = 10
+    scores[-1] = 0.0
+    _grow(params, opt, scores, 6)
+    assert all(g["params"][0] is t for g, t in zip(opt.param_groups, params))
+    assert old not in opt.state
+    assert params[0].shape == (6, 3)
+    assert params[0][-1, 1] > 0.001 and params[0][-1, 0] == params[0][-1, 2] == 0
+    torch.testing.assert_close((params[0][2] + params[0][-1]) * 0.5, old[2])
+    torch.testing.assert_close(opt.state[params[0]]["exp_avg"][:-1], moments[:5])
+    assert opt.state[params[0]]["exp_avg"][-1].abs().max() == 0
+
+
+def test_material_area_sampling_and_visible_projection():
+    tri = np.array(
+        [
+            [[0.0, 0, 0], [1.0, 0, 0], [0, 1.0, 0]],
+            [[0.0, 0, 1], [3.0, 0, 1], [0, 1.0, 1]],
+        ]
+    )
+    ids, bary = _sample(tri, np.arange(2), 400, np.random.default_rng(5))
+    assert np.bincount(ids).tolist() == [100, 300]
+    assert (bary >= 0).all()
+    np.testing.assert_allclose(bary.sum(1), 1.0, atol=1e-6)
+    im = np.zeros((4, 4, 3), np.uint8)
+    im[1, 1] = 255
+    rgb, ok, uv = _photo(
+        np.array([[0.5, 0.5, 1.0], [2.0, 2.0, 1.0], [0.0, 0.0, -1.0]]),
+        np.eye(4),
+        np.eye(3),
+        im,
+    )
+    polygon = np.array([[0.0, 0], [1.0, 0], [1.0, 1], [0, 1.0]])
+    assert (ok & _inside(uv, polygon)).tolist() == [True, False, False]
+    np.testing.assert_allclose(rgb[0], 0.25)
+
+
+def test_circular_tangents_have_finite_gradients_and_world_caps():
+    j = torch.eye(3).repeat(2, 1, 1)
+    j[1, 0, 0] = 9
+    j.requires_grad_()
+    x = torch.ones(2, 3)
+    t = torch.tensor([[1.0, 2.0, 3.0]]).repeat(2, 1)
+    s = torch.full((2, 2), 0.5, requires_grad=True)
+    p, q, size, n, _ = deform_2d_surfels_exact(
+        j, x, t, torch.eye(3).repeat(2, 1, 1), s, torch.tensor([1.0, 0.81])
+    )
+    torch.testing.assert_close(p[0], t[0] + x[0])
+    torch.testing.assert_close(size[1, 0], torch.tensor(0.81))
+    (p.sum() + q.sum() + size.sum() + n.sum()).backward()
+    assert j.grad.isfinite().all() and s.grad.isfinite().all()
+
+
+def test_train_split_excludes_validation_frames_and_adjacent_pose_gradients(
+    tmp_path, monkeypatch
+):
+    # Broadcast synthetic RGB arrays so this test allocates no large video files.
+    n, d = 361, 1152
+    W = np.tile(np.eye(4), (d, 1, 1))
+    K = np.eye(3)
+    xy = np.zeros((d, 478, 2), "f")
+    data = {
+        "scene.npz": {"W": W[:n], "K": K},
+        "aligned.npz": {
+            "W": W,
+            "K": K * 2,
+            "e": np.zeros((d, 383)),
+            "look": np.zeros((d, 2)),
+        },
+        "features.npz": {"xy": xy},
+        "training.npy": np.broadcast_to(np.uint8(1), (d + n, 720, 720, 3)),
+    }
+    for k in range(1, 5):
+        data[f"matte{k}.npy"] = data["training.npy"][:9]
+        data[f"fit{k}.npz"] = {
+            "W": W[:9],
+            "K": K,
+            "valid": np.ones(9, bool),
+            "xy": xy[:9],
+            "u": np.zeros(385 if k < 4 else (9, 385)),
+        }
+    from contextlib import nullcontext
+
+    data["scene.npz"] = nullcontext(data["scene.npz"])
+    monkeypatch.setattr(np, "load", lambda path, *args, **kwargs: data[path.name])
+    bank = DatasetBank(tmp_path, "cpu")
+    split = SplitSpec()
+    assert not split.dyn_check()[bank.key_ids].any()
+    assert not split.dyn_check()[bank.macro_ids].any()
+    for k, j in ((0, 21), (5, 31), (2, 3), (4, 3)):
+        with pytest.raises(ValueError, match="validation"):
+            bank.get_sample(k, j)
+    assert bank.get_sample(0, 0)[3][0, 0].item() == 2
+    with torch.no_grad():
+        bank.e_dyn[20] = 1.0
+    bank.rig_reg(0, 20).backward()
+    assert not bank.e_dyn.grad[21].any()
+
+
+def _parent_fixture():
+    centers = np.array(
+        [
+            [0, -46, -60],
+            [14, 0, -88],
+            [-14, 0, -88],
+            [0, 73, -84],
+            [16, 0, -90],
+            [16, 0, -91],
+            [0, -12, -60],
+            [2, 50, -80],
+            [4, -80, -25],
+        ],
+        "f",
+    )
+    n = len(centers)
+    faces = np.arange(n * 3).reshape(n, 3)
+    rig = SimpleNamespace(
+        device=torch.device("cpu"),
+        F_np=faces,
+        V_rest_np=np.repeat(centers, 3, axis=0),
+        G=defaultdict(lambda: np.zeros(n * 3, bool)),
+        J_rest_np=np.zeros((4, 3), "f"),
+        tri_part_np=np.array([0, 2, 3, 11, 6, 7, 0, 0, 1]),
+        n_c=torch.tensor([[0.0, 0.0, -1.0]]).repeat(n, 1),
+        k_c=torch.ones(n),
+        R_c=torch.eye(3).repeat(n, 1, 1),
+        T_c=torch.from_numpy(centers),
+    )
+    rig.G["forehead_region"][faces[6]] = True
+    scales = np.full((n, 3), 0.2, "f")
+    scales[-1] = [0.12, 0.23, 3.75]
+    field = {
+        "x": centers,
+        "q": np.tile(np.array([1.0, 0, 0, 0], "f"), (n, 1)),
+        "s": scales,
+        "o": np.full(n, 0.6, "f"),
+        "c": np.full((n, 3), 0.51, "f"),
+        "H": np.zeros((n, 15, 3), "f"),
+        "face": np.arange(n),
+        "count": np.int64(n - 1),
+        "kind": np.array([0, 1, 1, 8, 3, 4, 0, 0, 0]),
+    }
+    return rig, field
+
+
+def test_parent_densification_checkpoint_roundtrip_keeps_free_hair(tmp_path):
+    rig, field = _parent_fixture()
+    model = SurfHeadAvatar(rig, field)
+    n = len(model.binding)
+    opt = torch.optim.Adam(model.parameters(), lr=0.0)
+    densify = BindingDensifier(model, max_splats=n + 1)
+    densify.grad2d_sum[1] = 1
+    densify.grad2d_cnt[1] = 3
+    stats = densify.step(opt)
+    assert stats["n_dup"] == 1 and len(model.binding) == n + 1
+    assert model.binding[-1] == model.binding[1]
+    assert torch.where(model.part_id == base_rig.PART_HAIR)[0].numel() == 1
+    assert 0 in model.hair_idx  # bright forehead point above the brow zone
+    deltas = BlockDiagonalDeltas(model)
+    bank = SimpleNamespace(
+        e_dyn=torch.zeros(1, 383),
+        g_dyn=torch.zeros(1, 2),
+        stereo_e={k: torch.zeros(383) for k in range(1, 5)},
+        stereo_g={k: torch.zeros(2) for k in range(1, 5)},
+    )
+    write_npz(tmp_path / "field.npz", **field)
+    _save(tmp_path / "stage2.pt", model, bank, deltas)
+    ckpt = torch.load(tmp_path / "stage2.pt", weights_only=True, map_location="cpu")
+    parent = base_rig.BaseAvatarState(rig, ckpt, "cpu", training=True)
+    loaded = base_rig.BlockDiagonalDeltas(ckpt["deltas"], "cpu")
+    assert all(
+        torch.count_nonzero(t) == 0
+        for t in loaded.evaluate(torch.zeros(383), len(model.binding))[:4]
+    )
+    cloud = seed_canonical(parent, tmp_path / "field.npz")
+    for key, t in zip("xqsocH", cloud):
+        np.testing.assert_array_equal(t[parent.part_id == 1].numpy(), field[key][-1:])

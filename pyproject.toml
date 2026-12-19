@@ -23,6 +23,11 @@ cuda = [
     "scipy>=1.12",
 ]
 review = ["imageio-ffmpeg>=0.6"]
+raw = [
+    "opencv-python-headless>=4.10",
+    "ai-edge-litert>=2.0",
+    "pycolmap>=4.2.1,<5",
+]
 ui = [
     "PySide6>=6.7",
 ]
@@ -33,6 +38,7 @@ gnm-fit = [
 ]
 dev = [
     "pytest>=8",
+    "opencv-python-headless>=4.10",
     "scipy>=1.12",
 ]
 
