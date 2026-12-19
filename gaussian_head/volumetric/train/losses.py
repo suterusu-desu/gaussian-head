@@ -133,8 +133,7 @@ def build_glr_landmark_weights(rig, lm_idx: torch.Tensor) -> torch.Tensor:
     G = rig.G
     for grp, wt in [
         ("eyes", 2.5),
-        ("eye_sockets", 2.0),
-        ("eyelid_shrinkwrap", 3.0),
+        ("eyelid_keepabove", 3.0),
         ("upper_lip", 2.5),
         ("lower_lip", 2.5),
         ("upper_teeth_and_gums", 4.0),

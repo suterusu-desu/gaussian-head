@@ -241,7 +241,17 @@ def register(data, subject, out, result, xy):
                 solution = _static(k, a, dict(f), subject, result["e"], seeds[k - 1])
         else:
             i = rows[-1][0]
-            solution = _macro(a, subject, result["W"][i], xy[i], seeds[0], wide, data.get("gaze_holds", GAZE))
+            measured = data.get("measure_gaze_holds", False)
+            if measured:
+                from .fixations import fixations
+
+                holds = fixations(a["xy"], a["f"])
+                print("Measured fixations", holds, flush=True)
+            else:
+                holds = data.get("gaze_holds", GAZE)
+            solution = _macro(a, subject, result["W"][i], xy[i], seeds[0], wide, holds)
+            if measured:
+                solution["measured_holds"] = np.array(True)
         if any(not np.isfinite(v).all() for v in solution.values()):
             raise ValueError(f"Nonfinite registration in sweep {k}")
         np.savez(out / f"fit{k}.npz", **solution)

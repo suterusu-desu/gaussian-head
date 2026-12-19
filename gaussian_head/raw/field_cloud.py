@@ -36,7 +36,8 @@ def read_scene(scene_file, neutral_file):
         W, K = data["W"].astype("f"), data["K"].astype("f")
         x = data["p" if "p" in data else "xyz"].astype("f")
         rgb = data["rgb"]
-    im = np.load(neutral_file, mmap_mode="r")
+    # Copy-on-write permits tensor views without granting writes to the photographs.
+    im = np.load(neutral_file, mmap_mode="c")
     n = len(im)
     if K.shape == (3, 3):
         K = np.tile(K, (n, 1, 1))
@@ -200,13 +201,13 @@ def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh
                                epochs=fusion, bg_value=background)
     write_npz(out / "fused.npz", **fit)
     print("Fitting SH3", len(fit["x"]), flush=True)
-    targets = np.load(matte, mmap_mode="r") if matte else frames
+    targets = np.load(matte, mmap_mode="c") if matte else frames
     # The combined training array ends with both neutral orbits in camera order.
     if len(targets) == 1152 + len(frames):
         targets = targets[1152:]
     if targets.shape[:3] != frames.shape[:3] or targets.shape[3:] not in ((3,), (4,)) or targets.dtype != np.uint8:
         raise ValueError("Expected RGB or straight RGBA matte frames with neutral dimensions")
     full = upgrade_freespace_sh3(fit, W, K, targets, bg_rgb=BG if matte else (background,) * 3,
-                                  holdout=hold, epochs=sh)
+                                  holdout=hold, epochs=sh, original_u8=frames if matte else None)
     write_npz(out / "cloud.npz", **full)
     print("Trained free SH3 field", len(full["x"]), flush=True)

@@ -11,6 +11,7 @@ import numpy as np
 
 from ..volumetric.train.capture import RegisteredCapture
 from ..volumetric.train.data import SplitSpec
+from .parent_pose import closed_upper, moving_upper
 from .prediction import segments
 
 
@@ -45,10 +46,15 @@ def manifest(folder, driver, output, torso=None):
     data = {k: rel(root / v) for k, v in names.items()}
     data.update(review_ranges(SplitSpec()))
     data["driver"] = rel(driver)
+    if (root / "neutral.npy").is_file():
+        data["original_neutral"] = rel(root / "neutral.npy")
     if torso is not None:
         data["torso"] = rel(torso)
     data["held_mattes"] = [rel(root / f"matte{k}.npy") for k in range(1, 5)]
     data["held_fits"] = [rel(root / f"fit{k}.npz") for k in range(1, 5)]
+    native = [root / f"native{k}.npy" for k in range(1, 5)]
+    if any(p.is_file() for p in native):
+        data["held_portraits"] = [rel(p) if p.is_file() else None for p in native]
     temp = path.with_suffix(".pending.json")
     temp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     cap = RegisteredCapture.from_json(temp)
@@ -77,6 +83,13 @@ def drivers(root, source):
 
         values = [read(f"temporal{k}") for k, _, _ in segments()]
         holds = [read(f"stereo{k}") for k in range(1, 5)]
+        if source == "contact":
+            dynamic = np.concatenate(values).astype("f", copy=False)
+            frames, upper = moving_upper(root)
+            dynamic[frames, :200] = upper
+            values = [dynamic]
+            holds[0] = holds[0].astype("f", copy=True)
+            holds[0][0, :200] = closed_upper(root)
     for k, u in enumerate(holds, 1):
         rows = lookup[k]["index"]
         values.append(u[rows] if k == 4 else np.repeat(u, len(rows), axis=0))
@@ -84,7 +97,14 @@ def drivers(root, source):
     if u.shape != (len(W), 385) or not np.isfinite(u).all():
         raise ValueError("Invalid initial driver")
     result = root / (source + "_driver.npz")
-    np.savez(result, e=u[:, :383], g=u[:, 383:], W=W, K=K)
+    extras = {}
+    if source == "contact":
+        measured = np.zeros(len(u), dtype=bool)
+        measured[frames] = True
+        start = len(dynamic)
+        measured[start:start + len(lookup[1]["index"])] = True
+        extras["measured_margins"] = measured
+    np.savez(result, e=u[:, :383], g=u[:, 383:], W=W, K=K, **extras)
     return result
 
 
@@ -143,7 +163,7 @@ def main():
     parser.add_argument("capture", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     p = parser.add_mutually_exclusive_group()
-    p.add_argument("--source", choices=("aligned", "predicted"), default="predicted")
+    p.add_argument("--source", choices=("aligned", "predicted", "contact"), default="predicted")
     p.add_argument("--driver", type=Path)
     parser.add_argument("--torso", type=Path)
     parser.add_argument("--residual", type=Path, help="Actor configuration with the fitted mobile field")

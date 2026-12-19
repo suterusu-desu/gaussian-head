@@ -54,7 +54,7 @@ def segments(data):
     return rows
 
 
-def frames(path, expected: int):
+def frames(path, expected: int, *, held=False):
     if path.suffix.lower() == ".npy":
         data = np.load(path, "r", allow_pickle=False)
         if data.dtype != np.uint8 or data.shape != (expected, 720, 720, 3):
@@ -62,13 +62,17 @@ def frames(path, expected: int):
         return data
     import cv2
 
+    from .framing import registration_frame
+
     source = cv2.VideoCapture(str(path))
     try:
         rgb = np.empty((expected, 720, 720, 3), dtype=np.uint8)
         for i in range(expected):
             ok, frame = source.read()
-            if not ok or frame.shape != (720, 720, 3):
+            if not ok or (not held and frame.shape != (720, 720, 3)):
                 raise ValueError(f"Missing or invalid RGB frame {i} at {path}")
+            if held:
+                frame = registration_frame(frame)
             rgb[i] = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         if source.grab():
             raise ValueError(f"More than {expected} frames at {path}")
@@ -159,7 +163,7 @@ def detect(data, out, workers=4):
 
         for k, filename in enumerate(held, 1):
             f = samples(240)
-            images = frames(filename, 240)[f]
+            images = frames(filename, 240, held=True)[f]
             np.save(out / f"raw{k}.npy", images)
             xy, sd = extract(images)
             np.savez(out / f"tracked{k}.npz", xy=xy, sd=sd, f=f)

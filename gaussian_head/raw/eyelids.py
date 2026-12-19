@@ -18,6 +18,7 @@ from ..volumetric.controls import (
 )
 from ..volumetric.optics import anatomy
 from .eyelids_fit import Shape, load_geometry, opening, squint
+from .expression import expression_vectors
 
 
 def training_rows(seq, take, indices):
@@ -195,7 +196,7 @@ def contact(cap, shape, actions):
 
 
 def eyelid_controls(ctx, cap, actions):
-    """Return six action-bank additions for the calibrated 200-D upper response."""
+    """Calibrate independent blink, squeeze and smile responses for the upper face."""
     if any(key in actions for key in ("blink_arc", "blink_follow", "blink_contact")):
         raise ValueError("Expected the base controls before lid calibration")
     # The CPU solver differentiates repeated indices on the lid mesh.
@@ -218,6 +219,7 @@ def _fit_lids(shape, cap, actions):
         "squint_contact": sealed,
     }
     result["blink_contact"] = contact(cap, shape, {**actions, **result})
+    result.update(expression_vectors(shape, actions, partial, sealed), cranial_guard=True)
     if not all(np.isfinite(v).all() for v in result.values()):
         raise ValueError("Nonfinite lid calibration")
     return result

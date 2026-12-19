@@ -26,6 +26,7 @@ class RegisteredCapture:
     g: np.ndarray
     W: np.ndarray
     K: np.ndarray
+    original_neutral: Path | None = None
 
     @classmethod
     def from_json(cls, path: str | Path) -> "RegisteredCapture":
@@ -47,12 +48,16 @@ class RegisteredCapture:
         fits = [resolve(v) for v in raw.get("held_fits", [])]
         if len(held) != len(fits):
             raise ValueError("Each held matte needs a matching held fit")
+        native = raw.get("held_portraits", [None] * len(held))
+        if not isinstance(native, list) or len(native) != len(held):
+            raise ValueError("Supply one optional portrait array per held set")
+        portraits = [resolve(p) if p is not None else None for p in native]
         spec = SplitSpec(**raw.get("split", {}))
         spec.dyn_check()
         spec.neutral_train()
         paths = CaptureDatasetPaths(
             **{key: resolve(raw[key]) for key in single},
-            held_mattes=held, held_fits=fits, split=spec,
+            held_mattes=held, held_fits=fits, split=spec, held_portraits=portraits,
         )
         seq = CaptureSequence(paths)
         n = seq.size
@@ -82,7 +87,10 @@ class RegisteredCapture:
         torso = None
         if raw.get("torso"):
             torso = _finite("torso", np.load(resolve(raw["torso"]), allow_pickle=False), n, 6)
-        return cls(seq, driver, torso, e, g, W, K)
+        original = resolve(raw["original_neutral"]) if raw.get("original_neutral") else None
+        if original is not None and not original.is_file():
+            raise FileNotFoundError(original)
+        return cls(seq, driver, torso, e, g, W, K, original)
 
     def prediction_seeds(self, predictions=()) -> tuple[np.ndarray, np.ndarray]:
         """Use fitted GNM tracks for specified takes, preserving the flow reference driver."""

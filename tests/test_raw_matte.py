@@ -45,6 +45,26 @@ def test_closed_curl_keeps_the_background_between_strands():
     assert np.all(result[75, 11] < BACKGROUND)
 
 
+def test_fine_hair_transmits_plate_without_dulling_isolated_sheen():
+    tracks = []
+    for level in (209, 206, 212, 207, 210):
+        rgb = np.full((196, 192, 3), level, "u1")
+        rgb[25:143, 36:164] = [23, 19, 20]
+        rgb[90:171, 50:150] = [157, 110, 89]
+        rgb[62, 64:136] = [95, 97, 101]
+        # A loose curl crosses a window of backdrop, with two fine strands.
+        rgb[52:89, 14:38] = 23
+        rgb[55:86, 16:36] = level
+        transmission = np.array([0.37, 0.66])[:, None]
+        rgb[56:86, 19:21] = np.rint(14 + transmission * (level - 14))
+        result = matte(rgb)
+        np.testing.assert_array_equal(result[62, 64:136], rgb[62, 64:136])
+        np.testing.assert_allclose(result[71, 19:21], 14 + transmission * (BACKGROUND - 14), atol=2)
+        np.testing.assert_array_equal(result[71, 25], BACKGROUND)
+        tracks.append(result[71, 19:21])
+    assert np.ptp(np.stack(tracks), axis=0).max() <= 1
+
+
 def test_macro_preserves_full_bleed_and_processes_even_a_thin_strip():
     rgb = np.full((172, 172, 3), [178, 116, 90], np.uint8)
     rgb[83:91, 65:97] = 209

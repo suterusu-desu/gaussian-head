@@ -179,6 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     ui.add_argument("--out", type=Path)
     ui.add_argument("--size", type=int, default=960)
     ui.add_argument("--test", action="store_true")
+    ui.add_argument("--whole-head", action="store_true", help="Inspect all splats at one wide lens without portrait falloff")
     ui.add_argument("--live", action=argparse.BooleanOptionalAction, default=True)
     ui.add_argument("--reuse", action=argparse.BooleanOptionalAction, default=True)
 
@@ -204,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_vv.add_argument("config", type=Path, help="External runtime configuration JSON (outside Git)")
     p_vv.add_argument("--out", type=Path, help="Optional output directory for JSON report and PNG plates")
-    p_vv.add_argument("--resolution", type=int, default=800)
+    p_vv.add_argument("--resolution", type=int, default=1152, help="Full-head audit canvas (default 1152)")
     p_vv.add_argument("--device", default="cuda")
 
     sub.add_parser(
@@ -352,7 +353,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         from .volumetric.studio import launch
 
         code = launch(args.config, tracks=args.tracks, size=args.size, out=args.out, test=args.test,
-                      accelerate=args.live, reuse=args.live and args.reuse)
+                      accelerate=args.live, reuse=args.live and args.reuse, whole_head=args.whole_head)
         if code:
             raise RuntimeError(f"Studio exited with status {code}")
         return {"status": "closed", "test": args.test}

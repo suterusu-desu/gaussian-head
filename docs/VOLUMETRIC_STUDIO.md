@@ -8,6 +8,7 @@ Install the `ui` and `cuda` extras in a CUDA-capable environment with the runtim
 
 ~~~powershell
 gaussian-head volumetric-studio ../private/actor.json
+gaussian-head volumetric-studio ../private/actor.json --whole-head
 gaussian-head volumetric-studio ../private/actor.json --tracks ../private/capture.json --out ../private/stills
 ~~~
 
@@ -17,7 +18,8 @@ The first command runs the pose controls and six independent motion studies with
 
 - Drag the portrait to orbit. Scroll to zoom. Double-click to recenter or restore the scheduled camera.
 - Click a pose to ease into it. The **Face** tab controls both sides. Use **Eyes** for separate left and right controls, relative to the actor. Right-click a slider to restore its default.
-- Press **B** to blink, **R** to reset and **F** to hide the controls. **Save frame** records the last completed Gaussian image at native resolution and its pose as a JSON file. The JSON identifies the local checkpoint, actions and any source track. Keep it private.
+- Actors with [extended laugh calibration](joint-effort.md) also show **Laugh effort**. Open the jaw and smile, then raise this slider to add range. The separate **Laugh effort** track holds that expression through a blink, a turn, an opposing gesture and release.
+- Press **B** to blink, **R** to reset and **F** to hide the controls. **Save frame** records the last completed Gaussian image at native resolution and its pose as a JSON file. The JSON includes the actor path, checkpoint, actions, source track and hashes of the configuration and explicitly listed calibration files at launch. Keep it private.
 - Choose a study at the bottom and press **Space** to play or pause. Use the arrow keys to step or brackets to jump between chapters. Playback requests the most recent pose to keep up with the source clock. Inspect individual frames using single-step or reduce the playback rate.
 
 **ALMA study** runs a 39-second independent performance with a sustained jaw, smile reversal, pucker and gaze sequence. Compare Moving and Fixed to separate facial motion from camera motion. Drag to override the camera while the gesture continues. Double-click to follow the score again. **Jaw held open** isolates jaw and smile articulation.
@@ -26,7 +28,11 @@ The first command runs the pose controls and six independent motion studies with
 
 ## Inspect registered captures
 
-Open a captured take for source RGB on the left and a newly rendered actor on the right. Press **D** for a 4× absolute RGB difference. Drag during playback to leave the source camera and orbit the fitted 3D pose. The reference and residual hide until you double-click or choose **Match capture**. Use **Live** to return to independent controls.
+Press **H** or choose **Inspect whole head** under Camera to see the field without portrait falloff. One wide lens covers the rest volume throughout a turn. **Edge contact** flags measurable opacity in any of the outer four rows or columns. This is also recorded as `edge_alpha` in a saved pose. The lens stays fixed through blinks and expressions. Scrolling returns to portrait framing. A matched camera keeps its original framing until you detach it.
+
+Open a captured take for the square training image on the left and a newly rendered actor on the right. The training image includes background processing. Portrait views also include side padding. **D** shows the 4× absolute RGB difference. Drag during playback to leave the source camera and orbit the fitted 3D pose. The reference and residual hide until you double-click or choose **Match capture**. Use **Live** to return to independent controls.
+
+Studio steps through registered views. The neutral and stereo tracks can skip video exposures. The label and saved `source_video_frame` give the original zero-based frame number when available. `source_index` is the row in the training image array. For all original pixels and times, use the [raw video witness](RAW_VIDEO.md).
 
 A replay or training manifest can also serve as the track descriptor if it includes the take ranges and orbit offset. The viewer can use a smaller descriptor with just the fields below. Paths resolve from the JSON file's directory or its optional `asset_root`.
 

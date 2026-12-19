@@ -81,6 +81,7 @@ class CaptureDatasetPaths:
     held_mattes: list[Path] = field(default_factory=list)
     held_fits: list[Path] = field(default_factory=list)
     split: SplitSpec = field(default_factory=SplitSpec)
+    held_portraits: list[Path | None] = field(default_factory=list)
 
 
 def read_motion(path: Path, dyn_size: int) -> np.ndarray:
@@ -103,6 +104,21 @@ def read_flow_grids(path: Path, count: int, *, terminal_slot: bool = False) -> n
     return flow
 
 
+def load_portraits(paths, held):
+    """Keep native photographs indexed by their original take and frame."""
+    if not paths:
+        return {}
+    result = {}
+    for k, (path, proxy) in enumerate(zip(paths, held, strict=True), 1):
+        if path is None:
+            continue
+        photo = np.load(path, mmap_mode="c", allow_pickle=False)
+        if photo.shape != (len(proxy), 960, 720, 3) or photo.dtype != np.uint8:
+            raise ValueError("Expected a full 720 by 960 RGB8 portrait for each held proxy")
+        result[k] = photo
+    return result
+
+
 class CaptureSequence:
     """Unified camera, landmark, observation, and frame table for dynamic, held, and neutral views."""
 
@@ -111,6 +127,7 @@ class CaptureSequence:
         self.split = paths.split
         self.source = np.load(paths.training_frames, "r")
         self.held = [None] + [np.load(p, "r") for p in paths.held_mattes]
+        self.portraits = load_portraits(paths.held_portraits, self.held[1:])
         self.scene = np.load(paths.scene_npz)
         self.raw = np.load(paths.aligned_npz)
         self.glr = np.load(paths.glr_landmarks_npz)

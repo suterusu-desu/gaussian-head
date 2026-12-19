@@ -52,7 +52,28 @@ class _Stage:
             weight[1:3] = torch.tensor([self.level, 1 - self.level])
         weight[3] = 0
         rgb = (color * weight[:, None]).sum(0) / weight.sum()
-        return rgb.expand(n, n, 3), None, None, {}
+        return rgb.expand(n, n, 3), torch.zeros(n, n, 1), None, {}
+
+
+def test_control_movies_preserve_projected_scale_and_reject_missing_neck(monkeypatch):
+    from gaussian_head.volumetric.review import CONTROL_SIZE, full_control
+
+    stage = _Stage()
+    q = {"yaw": 3, "zoom": .88}
+    image = full_control(stage, q)
+    assert image.shape == (CONTROL_SIZE, CONTROL_SIZE, 3)
+    assert q["zoom"] == .88
+    assert stage.seen[-1]["zoom"] * CONTROL_SIZE == pytest.approx(.88 * 960)
+    original = stage.raster
+
+    def crossing(*args):
+        rgb, alpha, *extra = original(*args)
+        alpha[-4, 120, 0] = 1 / 255
+        return rgb, alpha, *extra
+
+    monkeypatch.setattr(stage, "raster", crossing)
+    with pytest.raises(ValueError, match="border alpha"):
+        full_control(stage, q)
 
 
 def test_audit_counts_entering_and_exiting_skin_and_excludes_occluded_points():
@@ -107,4 +128,63 @@ def test_fixed_audit_does_not_pass_with_too_few_visible_gaussians():
     report = fixed_blink_audit(_Stage(), res=8)
     assert report["pure_blink"]["max_mm"] == 0
     assert report["brow_lift_positive_control"]["max_mm"] == 1
+    assert not report["passed"]
+
+
+def test_audit_rejects_neck_clipped_only_during_mid_blink():
+    class LosingNeck(_Stage):
+        def raster(self, field, W, K, n):
+            result = super().raster(field, W, K, n)
+            result[1][-1, n // 2] = float(0.24 < self.level < 0.26)
+            return result
+
+    report = fixed_blink_audit(LosingNeck(count=1001), res=32)
+    assert report["pure_blink"]["edge_alpha"] == 1.0
+    assert report["pure_blink"]["max_px"] == 0.0
+    assert not report["passed"]
+
+
+def test_an_upper_strand_with_a_skin_label_cannot_hide_above_the_hairline_band():
+    class MovingCrown(_Stage):
+        def field(self, q, g, W):
+            result = super().field(q, g, W)
+            self.x[1, 1] = -92 - self.level
+            return result
+
+    report = fixed_blink_audit(MovingCrown(count=1002), res=40)
+    assert report["pure_blink"]["crown_max_px"] > 0.1
+    assert report["pure_blink"]["max_px"] == 0
+    assert not report["passed"]
+
+
+def test_padded_audit_preserves_previous_camera_focal_length():
+    from gaussian_head.volumetric.parity import AUDIT_RESOLUTION, AUDIT_ZOOM
+    from gaussian_head.volumetric.raster import make_stage_cam
+
+    W, K = make_stage_cam(30, res=800, zoom=0.94, device=None)
+    W1, K1 = make_stage_cam(30, res=AUDIT_RESOLUTION, zoom=AUDIT_ZOOM, device=None)
+    np.testing.assert_array_equal(W, W1)
+    np.testing.assert_array_equal(K.diagonal(), K1.diagonal())
+    assert K1[0, 2] - K[0, 2] == K1[1, 2] - K[1, 2] == 176
+
+
+@pytest.mark.parametrize("preload", ["pure_blink", "raised_brow_blink", "upward_gaze_blink"])
+def test_motion_smaller_than_the_mm_limit_can_still_fail_in_pixels(preload):
+    class TinyShift(_Stage):
+        def field(self, q, g, W):
+            result = super().field(q, g, W)
+            if q.get("wide"):
+                kind = "raised_brow_blink"
+            elif q.get("gaze_y"):
+                kind = "upward_gaze_blink"
+            else:
+                kind = "pure_blink"
+            if kind == preload:
+                # A skin carrier shifts 0.008 mm, or 0.0128 px at this camera.
+                self.x[1, 1] += self.level * 0.008
+            return result
+
+    report = fixed_blink_audit(TinyShift(count=1100), res=80)
+    assert report[preload]["max_mm"] < 0.01
+    assert 0.01 < report[preload]["max_px"] < 0.025
     assert not report["passed"]

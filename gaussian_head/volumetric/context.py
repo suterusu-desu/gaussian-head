@@ -58,6 +58,9 @@ class AssetContext:
     calibration: dict[str, Path] = field(default_factory=dict)
     verify_data_hashes: bool = True
     verify_code_hashes: bool = False
+    # Set only after validating a packaged actor. Ordinary raw builds retain
+    # their stricter in-place scene and subject association.
+    capture_scene_sha256: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         for attr in (
@@ -151,6 +154,15 @@ class AssetContext:
         hashes = raw["asset_hashes"]
         if not hashes or set(hashes) != {p.name for p in paths} or len(hashes) != len(paths):
             raise ValueError("Incomplete asset inventory")
+        if "asset_roles" in raw:
+            # A typo in a controller name can disable it without changing
+            # a single archived byte. Older packages list only file hashes.
+            roles = {name: path.name for name in ("checkpoint", "actions", "stage2", "rest_field",
+                                                   "subject", "rest_mesh", "landmarks", "openxr_map")
+                     if (path := getattr(self, name)) is not None}
+            roles.update({"calibration/" + key: path.name for key, path in self.calibration.items()})
+            if roles != raw["asset_roles"]:
+                raise ValueError("Asset roles differ from the packaged actor")
         for p in paths:
             if p.resolve().parent != self.asset_root or file_sha256(p) != hashes[p.name]:
                 raise ValueError(f"Asset mismatch for {p.name}")
@@ -162,6 +174,16 @@ class AssetContext:
         found = {p.name: file_sha256(p) for p in groups.glob("*.npz")}
         if not found or found != raw.get("vertex_group_hashes"):
             raise ValueError("GNM vertex group set mismatch")
+        self.capture_scene_sha256 = raw.get("capture_scene_sha256")
+
+    def actor_hashes(self) -> dict[str, str]:
+        """Identify an actor even when several fits share a checkpoint."""
+        assets = dict(landmarks=self.landmarks, subject=self.resolve_subject(),
+                      parent=self.resolve_stage2(), checkpoint=self.checkpoint,
+                      rest=self.resolve_rest_field(), actions=self.actions,
+                      rest_mesh=self.rest_mesh, openxr_map=self.openxr_map)
+        assets.update({"calibration/" + name: path for name, path in self.calibration.items()})
+        return {key: file_sha256(path) for key, path in assets.items() if path is not None}
 
     def resolve_gnm_model(self) -> Path:
         if self.gnm_model is not None and self.gnm_model.is_file():

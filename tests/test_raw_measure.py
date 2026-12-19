@@ -11,6 +11,44 @@ from gaussian_head.volumetric.train.data import (
 )
 
 
+def test_lip_measurements_follow_tissue_beyond_both_rows_of_teeth():
+    cv = pytest.importorskip("cv2")
+    from gaussian_head.raw.measure_contours import MX, enamel_return
+
+    im = np.full((176, len(MX), 3), (169, 76, 85), "f")
+    im[38:51] = [166, 143, 121]
+    im[51:124] = [31, 10, 8]
+    im[124:139] = [174, 149, 130]
+    r, g, b = cv.GaussianBlur(im, (7, 5), 1.55, sigmaY=1.0).transpose(2, 0, 1)
+    prior = np.broadcast_to(np.array([[39.0], [135.0]]), (2, len(MX)))
+    previous = np.broadcast_to(np.array([[44.0], [130.0]]), prior.shape)
+    upper, lower = enamel_return(r, g, b, prior, previous)
+    np.testing.assert_allclose(upper, 37.5, atol=1.6)
+    np.testing.assert_allclose(lower, 138.5, atol=1.2)
+    # No ivory signal or small opening must leave both edges untouched.
+    np.testing.assert_array_equal(enamel_return(r, g, g + 10, prior, previous), previous)
+    np.testing.assert_array_equal(enamel_return(r, g, b, prior * 0.4, previous), previous)
+
+
+def test_projected_lip_does_not_reverse_through_visible_teeth():
+    pytest.importorskip("cv2")
+    from gaussian_head.raw.measure_contours import MOUTH, MX, mouth_prior, pairs
+
+    q = np.zeros((478, 2))
+    q[MOUTH[0], 0] = [56, 48, 44, 45, 50, 61, 80, 103, 125, 146, 160]
+    q[MOUTH[0], 1] = [75, 58, 46, 37, 34, 34, 37, 44, 55, 71, 89]
+    q[MOUTH[1], 0] = [56, 51, 49, 51, 57, 72, 96, 119, 138, 153, 160]
+    q[MOUTH[1], 1] = [75, 98, 116, 133, 145, 154, 155, 146, 130, 113, 89]
+    old = pairs(q, MOUTH, MX)
+    new = mouth_prior(q)
+    x = list(MX).index(56)
+    assert old[1, x] - old[0, x] < 10
+    assert new[1, x] - new[0, x] > 100
+    np.testing.assert_allclose(new[:, x + 2 :], old[:, x + 2 :])
+    q[14, 1] = q[13, 1] + 3
+    np.testing.assert_array_equal(mouth_prior(q), pairs(q, MOUTH, MX))
+
+
 def test_motion_sign_and_correspondence():
     cv = pytest.importorskip("cv2")
     from gaussian_head.raw.measure import pair

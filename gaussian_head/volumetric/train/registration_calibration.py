@@ -38,6 +38,31 @@ def centered_expressions(seq, predicted: np.ndarray) -> np.ndarray:
     return result
 
 
+def calibrated_seeds(seq, predicted, measured, *, metric=False):
+    """Keep a subject-space sequence in one expression basis through contact.
+
+    The raw contact driver already fits a shared metric subject with GNM.
+    Subtracting the starting pose only on open frames makes a large step
+    in the expression vector on every blink. The contact mask identifies
+    rows with measured 3D constraints independently of pose initialization.
+    Legacy or mixed prediction tracks still need a neutral-relative fit.
+    """
+    if measured is None:
+        if metric:
+            raise ValueError("Metric driver requires a contact map")
+        return centered_expressions(seq, predicted), None
+    if measured.dtype != np.bool_ or measured.shape != (len(predicted),):
+        raise ValueError("Expected one boolean contact flag per pose")
+    if metric:
+        if predicted.shape != (seq.ranges[-1][1], 383) or not np.isfinite(predicted).all():
+            raise ValueError("Expected a finite metric subject track")
+        return predicted.copy(), np.flatnonzero(measured)
+    result = centered_expressions(seq, predicted)
+    result[measured, :200] = predicted[measured, :200]
+    result[seq.dyn_size:] = predicted[seq.dyn_size:]
+    return result, np.flatnonzero(measured)
+
+
 def estimate_correction(delta, signal, valid, width, speed):
     """Interpolate the correction using only eligible frames from this take."""
     if not np.any(valid):
@@ -93,13 +118,21 @@ def calibrated_registration(ctx, cap, render_driver, flow, predictions, output, 
     """Register with and without rendered residuals, then calibrate in actor space."""
     seq = cap.sequence
     predicted, gaze = cap.prediction_seeds(predictions)
-    e = centered_expressions(seq, predicted)
+    with np.load(cap.driver, allow_pickle=False) as driver:
+        measured = driver.get("measured_margins")
+    # An explicitly replaced performance has its own aperture and basis.
+    if measured is not None:
+        for take, _ in predictions:
+            a, b = seq.split.segments[int(take) - 1]
+            measured[a:b] = False
+    e, margins = calibrated_seeds(seq, predicted, measured, metric=measured is not None and not predictions)
     output = Path(output)
     paths = []
     for folder, weight in (("photo", 1.25), ("reference", 0.0)):
         paths.append(register_temporal_tracks(
             ctx, seq, render_driver, flow, seq.paths.motion_dir / "timing.npy", e, gaze,
             output / folder, steps=steps, photo_weight=weight, reg_weight=0.41, center_weight=0.17,
+            margin_rows=margins,
         ))
     with np.load(paths[0], allow_pickle=False) as photo, np.load(paths[1], allow_pickle=False) as ref:
         result = merge_registration(seq, dict(photo), dict(ref))

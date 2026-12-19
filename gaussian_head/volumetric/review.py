@@ -126,6 +126,20 @@ def compare(capture_path, folders, output):
         print(tag, sum(end - start for start, end in groups), flush=True)
 
 
+CONTROL_SIZE = 1472
+
+
+def full_control(stage, q, *, zoom=1.035):
+    """Keep the old projected pixel scale with enough sensor area for the neck."""
+    from .parity import _observe
+
+    camera = dict(q, zoom=q.get("zoom", zoom) * 960.0 / CONTROL_SIZE)
+    _, _, rgb, _, edge = _observe(stage, camera, CONTROL_SIZE, measure=False)
+    if edge >= 0.5 / 255.0:
+        raise ValueError(f"Control left the full-head frame (four-pixel border alpha {edge:.6g})")
+    return rgb
+
+
 def controls(config, output, clips):
     import torch
 
@@ -136,10 +150,9 @@ def controls(config, output, clips):
     stage = VolumetricStage(config, fade=False, base=0)
     for clip in clips:
         score = {"performance": alma, "rotate": rotate, "jaw": sustained}[clip]()
-        with film(Path(output) / f"{clip}.mp4", score.fps, 960, 960) as write:
+        with film(Path(output) / f"{clip}.mp4", score.fps, CONTROL_SIZE, CONTROL_SIZE) as write:
             for i, q in enumerate(score.seq):
-                inputs = stage.prepare(q, 960, zoom=1.0 if clip == "rotate" else 1.035)
-                frame = stage.read(stage.render(*inputs, 960, presentation_base=3))
+                frame = full_control(stage, q, zoom=1.0 if clip == "rotate" else 1.035)
                 write(
                     [frame], [score.labels[i]], f"{i / score.fps:05.2f}s   /   {i:04d}"
                 )

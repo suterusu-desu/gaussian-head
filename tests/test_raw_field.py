@@ -12,7 +12,7 @@ from gaussian_head.raw.field_cloud import _grow, read_scene, write_npz
 from gaussian_head.raw.field_delta import BlockDiagonalDeltas
 from gaussian_head.raw.field_densify import BindingDensifier
 from gaussian_head.raw.field_model import SurfHeadAvatar, deform_2d_surfels_exact
-from gaussian_head.raw.field_train import DatasetBank, _save
+from gaussian_head.raw.field_train import DatasetBank, _save, load_stage1_into_model
 from gaussian_head.volumetric import base_rig
 from gaussian_head.volumetric.train.canonical_stage import seed_canonical
 from gaussian_head.volumetric.train.data import SplitSpec
@@ -211,9 +211,10 @@ def _parent_fixture():
     return rig, field
 
 
-def test_parent_densification_checkpoint_roundtrip_keeps_free_hair(tmp_path):
+@pytest.mark.parametrize("volumetric,predicted", [(False, False), (True, True)])
+def test_parent_densification_checkpoint_roundtrip_keeps_free_hair(tmp_path, volumetric, predicted):
     rig, field = _parent_fixture()
-    model = SurfHeadAvatar(rig, field)
+    model = SurfHeadAvatar(rig, field, volumetric=volumetric)
     n = len(model.binding)
     opt = torch.optim.Adam(model.parameters(), lr=0.0)
     densify = BindingDensifier(model, max_splats=n + 1)
@@ -226,12 +227,25 @@ def test_parent_densification_checkpoint_roundtrip_keeps_free_hair(tmp_path):
     assert 0 in model.hair_idx  # bright forehead point above the brow zone
     deltas = BlockDiagonalDeltas(model)
     bank = SimpleNamespace(
+        predicted=predicted, dev=rig.device, closure_hash=None,
         e_dyn=torch.zeros(1, 383),
         g_dyn=torch.zeros(1, 2),
         stereo_e={k: torch.zeros(383) for k in range(1, 5)},
         stereo_g={k: torch.zeros(2) for k in range(1, 5)},
     )
     write_npz(tmp_path / "field.npz", **field)
+    _save(tmp_path / "stage1.pt", model, bank)
+    restored = SurfHeadAvatar(rig, field, volumetric=volumetric)
+    with pytest.raises(ValueError, match="pose source"):
+        load_stage1_into_model(restored, SimpleNamespace(predicted=not predicted), tmp_path / "stage1.pt")
+    with pytest.raises(ValueError, match="rasterizer"):
+        load_stage1_into_model(SurfHeadAvatar(rig, field, volumetric=not volumetric), bank, tmp_path / "stage1.pt")
+    with pytest.raises(ValueError, match="measured closure"):
+        load_stage1_into_model(restored, SimpleNamespace(predicted=predicted, closure_hash="changed"), tmp_path / "stage1.pt")
+    load_stage1_into_model(restored, bank, tmp_path / "stage1.pt")
+    assert torch.equal(restored.binding, model.binding)
+    if volumetric:
+        np.testing.assert_array_equal(restored.free_scales, field["s"][-1:])
     _save(tmp_path / "stage2.pt", model, bank, deltas)
     ckpt = torch.load(tmp_path / "stage2.pt", weights_only=True, map_location="cpu")
     parent = base_rig.BaseAvatarState(rig, ckpt, "cpu", training=True)
@@ -243,3 +257,20 @@ def test_parent_densification_checkpoint_roundtrip_keeps_free_hair(tmp_path):
     cloud = seed_canonical(parent, tmp_path / "field.npz")
     for key, t in zip("xqsocH", cloud):
         np.testing.assert_array_equal(t[parent.part_id == 1].numpy(), field[key][-1:])
+
+
+def test_neck_volume_preserves_transmittance_at_the_junction():
+    from gaussian_head.volumetric.train.freespace import _cervical_share, _share_opacity
+
+    weights = np.array([0, 0.42, 0.56, 0.70, 1], "f")
+    triangles = np.array([[0, 1, 2], [2, 3, 4]])
+    face = np.array([0, 0, 0, 1, 1, 1])
+    bary = np.tile(np.eye(3, dtype="f"), (2, 1))
+    share = _cervical_share(weights, triangles, face, bary)
+    np.testing.assert_allclose(share, [0, 0, .5, .5, 1, 1], atol=1.e-6)
+    alpha = np.array([.81, .9, .81, .07, .001, 1], "f")
+    measured = _share_opacity(alpha, share)
+    bound = _share_opacity(alpha, 1 - share)
+    np.testing.assert_allclose((1.0 - measured) * (1.0 - bound), 1.0 - alpha, atol=1.e-6)
+    np.testing.assert_array_equal(measured[:2], 0.0)
+    np.testing.assert_array_equal(bound[-2:], 0.0)

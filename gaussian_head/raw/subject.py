@@ -11,6 +11,7 @@ import numpy as np
 
 from .geometry import project, register_surface
 from .geometry_landmarks import detect_neutral_landmarks, observed_anchors
+from .head_frame import HeadFrame
 from .subject_fit import anchors, fit_neutral, recover_identity
 
 
@@ -81,6 +82,7 @@ def fit_subject(
     exclude_views=None,
     dental_targets=(),
     iris_spacing=0.,
+    normalize_head_frame=False,
 ) -> Path:
     """Write a neutral subject, landmarks, surface support and quantitative registration report.
 
@@ -98,6 +100,9 @@ def fit_subject(
     dest = out / "subject.npz"
     if dest.exists():
         raise FileExistsError(dest)
+    normalized = out / "scene.npz"
+    if normalize_head_frame and normalized.exists():
+        raise FileExistsError(normalized)
     W, K, cloud = _cameras(scene)
     model, groups, indices, weights = _rig_inputs(gnm_model, sparse68)
     if isinstance(frames, (str, Path)):
@@ -145,6 +150,13 @@ def fit_subject(
         shell[groups["eyes"]] = actor["v"][groups["eyes"]]
     if not all(np.isfinite(array).all() for array in actor.values()):
         raise ValueError("Nonfinite subject fit")
+    if normalize_head_frame:
+        frame = HeadFrame.fitted(actor["joints"])
+        actor = frame.subject(actor)
+        camera_data = frame.scene(_read(scene))
+        W = camera_data["W"].astype(float)
+        shell = frame.points(shell)
+        lift = lift * frame.scale
     observed = anchors(actor["v"], indices, weights)
     error = np.linalg.norm(project(observed, W, K) - xy, axis=-1)
     useful = confidence > 0
@@ -165,6 +177,12 @@ def fit_subject(
     )
     if iris_spacing:
         report["iris_spacing"] = eye_stats
+    if normalize_head_frame:
+        report["head_frame"] = frame.describe()
+        print("Anatomical frame", report["head_frame"], flush=True)
+        tmp_scene = normalized.with_suffix(".tmp.npz")
+        np.savez(tmp_scene, **camera_data)
+        tmp_scene.replace(normalized)
     faces = model["triangles"]
     ids = np.flatnonzero(groups["skin_exterior"][faces].all(1) & (amount[faces].max(1) > .001))
     np.savez(out / "face.npz", V=shell.astype("f"), amount=amount.astype("f"), ids=ids, lift=lift)
@@ -190,6 +208,8 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seed-steps", type=int, default=240)
+    parser.add_argument("--normalize-head-frame", action="store_true",
+                        help="Write aligned scene.npz beside subject.npz, retaining the original cameras")
     parser.add_argument("--iris-spacing", type=float, default=0.,
                         help="Optional measured bilateral globe displacement fraction in [0,1]")
     parser.add_argument("--steps", type=int, default=340)
@@ -198,4 +218,4 @@ if __name__ == "__main__":
     print(fit_subject(args.gnm_model, args.sparse68, args.scene, args.observations, args.out,
                       frames=args.frames, mesh_model=args.mesh_model, workers=args.workers,
                       device=args.device, steps=args.steps, seed_steps=args.seed_steps,
-                      iris_spacing=args.iris_spacing))
+                      iris_spacing=args.iris_spacing, normalize_head_frame=args.normalize_head_frame))

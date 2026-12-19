@@ -171,7 +171,10 @@ class Response(nn.Module):
         d = V0 - self.A.r.V_rest
         z = []
         for i, (sel, sl) in enumerate(zip(self.control_pts, self.control_slices)):
-            geom = d[sel].flatten() / (3.8 if i < 3 else 6.0)
+            geom = d[sel].flatten()
+            if i == 3 and hasattr(self, "oral_probes"):
+                geom = self.oral_probes.apply(geom)
+            geom = geom / (3.8 if i < 3 else 6.0)
             z.append(torch.cat([e[sl], geom]))
         return z
 
@@ -248,6 +251,11 @@ class Response(nn.Module):
             from .optics import integrate
 
             emission = self.reflection.packet if packet is None else packet
+            ocular = getattr(self, "ocular", None)
+            if getattr(ocular, "pose", None) is not None:
+                from .ocular.wet import integrate_wet
+
+                return integrate_wet(ocular, field, W, K, A.bg, size, A.eps, A.globe, emission, extras)
             return integrate(field, W, K, A.bg, size, A.eps, A.globe, emission, extras)
         x, cov, o, c = field
         return project(x, None, None, o, c, W, K, A.bg, size, A.eps, extras, cov=cov)
@@ -385,6 +393,8 @@ class Refined(Response):
         c, delta = self.illuminate(V, c, ctr)
         if hasattr(self, "cervical"):
             x, cov, o, c = self.cervical(V, e, self.torso, x, cov, o, c)
+        if hasattr(self, "silhouette"):
+            o = self.silhouette.apply(x, o, W, self.silhouette_body)
         if hasattr(self, "collar"):
             x, cov = self.collar(x, cov, self.torso)
         if modern and fade:
@@ -537,6 +547,8 @@ class Articulate(Refined):
             x, cov, o, c = self.lamina((x, cov, o, c), V, W)
         if hasattr(self, "strands"):
             x, cov, o, c = self.strands((x, cov, o, c), V, W)
+        if hasattr(self, "ocular"):
+            x, cov, o, c = self.ocular((x, cov, o, c), V, W)
         return (x, cov, o, c), reg + light_cost, code, V, lo
 
     def groups(self):
@@ -747,6 +759,8 @@ class Dental(Articulate):
             if fade:
                 c, o = self.display(x, W, c, o)
             state = (x, cov, o, c)
+        if hasattr(self, "joint_effort"):
+            state = self.joint_effort(state)
         return state, reg, code, V, lo
 
     def edge_control(self, init=None):

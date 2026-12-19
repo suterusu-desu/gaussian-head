@@ -11,6 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .framing import registration_frame
 from .tracking import read_config, segments, samples
 
 BACKGROUND = np.array((38, 41, 46), dtype=np.float32)
@@ -31,11 +32,19 @@ def matte(raw, *, macro=False):
     if plate.sum() < 2400:
         plate = (chroma < 12) & (luma > 129) & (luma < 245)
     if macro:
-        # A close-up can have just a sliver of plate behind a curl. Neutral
-        # teeth and eye whites inside the frame are not evidence of a plate.
-        if not (plate[[0, -1]].any() or plate[:, [0, -1]].any()):
+        # Fit only neutral border pixels. Eye whites are inside the head in macro footage.
+        plate = (chroma < 19) & (luma > 154) & (luma < 235)
+        edge = np.zeros_like(plate)
+        edge[[0, -1]] = True
+        edge[:, [0, -1]] = True
+        sample_edge = plate & edge
+        if not (plate.any() or ((luma[edge] > 100) & (chroma[edge] < 22)).any()):
             return raw.copy()
-        level, ref = 209, np.full(3, 209, "f")
+        if sample_edge.sum() > 8:
+            ref = np.median(rgb[sample_edge], axis=0)
+        else:
+            ref = np.full(3, 209, "f")
+        level = np.mean(ref)
     else:
         if not np.any(plate):
             raise ValueError("Expected pale, neutral background in the orbit and full-head captures")
@@ -62,22 +71,55 @@ def matte(raw, *, macro=False):
     skin = cv2.copyMakeBorder(skin, 10, 10, 10, 10, cv2.BORDER_REPLICATE)
     seal = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
     skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, seal)[10:-10, 10:-10]
-    bulk = box((q > 97) | (chroma > 28), 25) > 0.95
-    solid = skin | (face & bulk.astype("u1"))
-    fill = cv2.copyMakeBorder(solid, 1, 1, 1, 1, cv2.BORDER_CONSTANT)
-    cv2.floodFill(fill, None, (0, 0), 2)
     disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-    inside = cv2.erode((fill[1:-1, 1:-1] != 2).astype("u1"), disk) != 0
+
+    def closed(mask):
+        fill = cv2.copyMakeBorder(mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT)
+        cv2.floodFill(fill, None, (0, 0), 2)
+        return fill[1:-1, 1:-1] != 2
+
+    # A bright notch beneath the chin can be narrower than the contour
+    # sealing kernel. Keep its connected path to the plate even after closing.
+    back = ((np.abs(q) < 21.0) & (chroma < 18)).astype("u1")
+    backdrop = ~closed(1 - back)
+    tissue = closed(skin) & ~backdrop
+    # An enclosed lock can surround the backing even when no path to the
+    # border remains. Distinguish those apertures from a narrow specular fiber.
+    seed = luma * _smooth((29.0 - chroma) / 13.0)
+    seed[tissue] = 0.0
+    # Estimate how much neutral light reaches each ray between fibers.
+    # Broad support is deliberately low-frequency. The actual transmittance
+    # still follows the input at pixel resolution, including single wisps.
+    light = _smooth((seed - 103.0) / 61.0)
+    near = cv2.GaussianBlur(light, (17, 17), 2.35)
+    remote = cv2.GaussianBlur(light, (43, 43), 8.0)
+    surround = 1.0 - np.exp(-37.0 * remote)
+    surround *= _smooth((remote - 0.002) / 0.012)
+    # Keep a dense core intact even when surrounded on all sides.
+    ray = _smooth((seed - 46.0) / 46.0)
+    support = cv2.GaussianBlur(ray, (15, 15), 2.7)
+    shine = np.maximum(ray, 1.0 - np.exp(-8.0 * support))
+    exposure = np.maximum(1.0 - np.exp(-19.0 * near), surround * shine)
+    exposure = np.maximum(exposure, light)
+    if macro:
+        distance = np.minimum(np.arange(raw.shape[1]), np.arange(raw.shape[1])[::-1])
+        edge = _smooth((22.0 - distance.astype("f")) / 21.0)
+        exposure = np.maximum(exposure, edge * shine)
+    exposure[backdrop] = 1.0
+    exposure *= _smooth(cv2.GaussianBlur(_smooth((seed - 69.0) / 32.0), (15, 15), 3.0) / 0.017)
+    bulk = box((q > 97) | (chroma > 28), 25) > 0.95
+    inside = closed(skin | (face & bulk.astype("u1")))
+    interior = cv2.erode((inside & ~backdrop).astype("u1"), disk) != 0
+    core = cv2.erode(tissue.astype("u1"), disk) != 0
+    # A hole behind a curl cannot participate in an interior skin island.
+    fixed = core | (interior & (exposure == 0.0))
     result = np.empty_like(raw)
     result[:] = BACKGROUND
-    result[inside] = raw[inside]
+    result[fixed] = raw[fixed]
 
-    # Unmix only the outer three-pixel rim and nearby loose strands. Project
-    # edge RGB onto the local plate-to-skin color line. Using chroma alone
-    # mistakes subsampled color on the plate side for fully opaque skin.
-    nearby = cv2.dilate(face, np.ones((49, 49), "u1")) != 0
-    edge = np.nonzero(nearby & ~inside & ((q > 4) | (warm > 5)))
-    opaque_skin = inside & (warm > 18)
+    nearby = cv2.dilate(face, np.ones((65, 65), "u1")) != 0
+    edge = np.nonzero(nearby & ~fixed)
+    opaque_skin = core & (warm > 18)
     weight = box(opaque_skin, 15)[edge]
     foreground = box(rgb * opaque_skin[..., None], 15)[edge] / np.maximum(weight[:, None], 0.0001)
     bg = background[edge]
@@ -86,30 +128,33 @@ def matte(raw, *, macro=False):
     fit = (((rgb[edge] - bg) * delta).sum(1) / np.maximum(norm, 64)).clip(0, 1)
     confidence = _smooth(weight / 0.085) * _smooth((warm[edge] - 5) / 13)
 
-    black = cv2.erode(luma, np.ones((11, 11), "u1"))[edge].clip(13, 48)
-    d = q[edge]
-    hair = _smooth((d - 4) / 13) * ((d - 2) / (bg.mean(1) - black - 2)).clip(0, 1)
-    sheen = _smooth((box(q > 97, 13)[edge] - 0.60) / 0.33) * _smooth((d - 78) / 64)
-    alpha = np.maximum(hair + confidence * np.maximum(fit - hair, 0), sheen)
-    a = alpha[:, None]
-    straight = (rgb[edge] - (1 - a) * bg) / np.maximum(a, 0.025)
-    # The inverse mixture is ill-conditioned for a near-transparent wisp.
-    mix = np.maximum(_smooth(a / 0.62), confidence[:, None])
-    strand = np.minimum(straight.clip(8, 255), black[:, None] + 7)
-    fg = mix * straight + (1 - mix) * strand
-    result[edge] = np.rint(BACKGROUND + (fg.clip(0, 255) - BACKGROUND) * a).astype("u1")
+    black = np.minimum(luma[edge], 14.0)
+    trans = ((luma[edge] - black) / (bg.mean(1) - black)).clip(0, 1)
+    # Straight line in transmittance, with one end of the line at dark fiber.
+    # Local maxima of the plate indicate negative space between hair strands.
+    # Keep the sheen on an opaque strand outside the transmission region.
+    near = exposure[edge]
+    skin_alpha = np.maximum(fit, 1.0 - trans)
+    fringe = np.clip(1.0 - trans, 0.0, 1.0)[:, None] * black[:, None] + trans[:, None] * BACKGROUND
+    color = (1.0 - near[:, None]) * rgb[edge] + near[:, None] * fringe
+    edge_skin = rgb[edge] + (1.0 - skin_alpha[:, None]) * (BACKGROUND - bg)
+    result[edge] = np.rint(color + confidence[:, None] * (edge_skin - color)).clip(0, 255).astype("u1")
     return result
 
 
-def decode_video(path, count):
+def decode_video(path, count, *, portrait=False):
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened() or abs(cap.get(cv2.CAP_PROP_FPS) - 24) > 0.01:
             raise ValueError(f"Expected a 24 fps capture: {path.name}")
+        shape = None
         for i in range(count):
             ok, im = cap.read()
-            if not ok or im.shape != (720, 720, 3):
+            if not ok or (im.shape != (720, 720, 3) and not (portrait and im.shape == (960, 720, 3))):
                 raise ValueError(f"Bad input at {path.name} frame {i}")
+            if i and shape != im.shape:
+                raise ValueError("Capture dimensions changed within a take")
+            shape = im.shape
             yield im[:, :, ::-1].copy()
         if cap.grab():
             raise ValueError(f"Extra frames in {path.name}")
@@ -117,10 +162,27 @@ def decode_video(path, count):
         cap.release()
 
 
-def _allocate(path, n):
+def _allocate(path, n, height=720):
     if path.exists():
         raise FileExistsError(path)
-    return np.lib.format.open_memmap(path, "w+", dtype="u1", shape=(n, 720, 720, 3))
+    return np.lib.format.open_memmap(path, "w+", dtype="u1", shape=(n, height, 720, 3))
+
+
+def _held_images(path, ids, native_path):
+    """Save the native study beside its proxy for fine appearance supervision."""
+    native = None
+    index = 0
+    for i, frame in enumerate(decode_video(path, 240, portrait=True)):
+        if i not in ids:
+            continue
+        if frame.shape[0] == 960:
+            if native is None:
+                native = _allocate(native_path, len(ids), height=960)
+            native[index] = frame
+        yield registration_frame(frame)
+        index += 1
+    if native is not None:
+        native.flush()
 
 
 def _process(reader, dest, pool, *, macro=False):
@@ -176,7 +238,7 @@ def prepare(config, out, workers=4):
             print("Take", k + 1, b - a, flush=True)
         ids = set(samples(240))
         for j, path in enumerate(d["held_raw"], 1):
-            raw = (im for i, im in enumerate(decode_video(path, 240)) if i in ids)
+            raw = _held_images(path, ids, out / f"native{j}.npy")
             held = _allocate(out / f"matte{j}.npy", len(ids))
             _process(raw, held, pool, macro=(j == 4))
             held.flush()

@@ -73,7 +73,12 @@ def stage_fade(x: torch.Tensor, w: torch.Tensor, bg: torch.Tensor, c: torch.Tens
 
 
 def shade(c: torch.Tensor, H: torch.Tensor, dirs: torch.Tensor) -> torch.Tensor:
-    _, spherical_harmonics = ensure_gsplat()
+    if dirs.device.type == "cpu":
+        # Calibration can evaluate the complete material before any CUDA
+        # rasterization. Keep the device choice local to this invocation.
+        from gsplat.cuda._torch_impl import _spherical_harmonics as spherical_harmonics
+    else:
+        _, spherical_harmonics = ensure_gsplat()
     return spherical_harmonics(3, dirs, torch.cat([(c / C0)[:, None], H], 1)).clamp(0.0, 2.0)
 
 
@@ -116,6 +121,25 @@ def project(
     return im[0, :, :, :3] + (1.0 - a[0]) * bg, a[0], im[0, :, :, 3:], info
 
 
+STAGE_PIVOT = (4.0, 14.0, -4.0)
+STAGE_DISTANCE = 1900.0
+STAGE_FOCAL = 4240.0
+
+
+def inspection_zoom(x: torch.Tensor, scales: torch.Tensor, opacity: torch.Tensor) -> float:
+    """A single orbit lens for the unattenuated rest volume, with room for speech."""
+    if x.ndim != 2 or x.shape[-1] != 3 or scales.shape != x.shape or opacity.numel() != len(x):
+        raise ValueError("Expected one center, scale and opacity per Gaussian")
+    # A conservative bounding sphere includes the outer three sigmas in
+    # every orientation around the SAME pivot used by make_stage_cam.
+    radius = torch.linalg.vector_norm(x - x.new_tensor(STAGE_PIVOT), dim=1)
+    r = float(((radius + 3.0 * scales.amax(1)) * (opacity.view(-1) >= 1 / 255)).amax())
+    if not 0 < r < STAGE_DISTANCE:
+        raise ValueError("Cannot fit the head inside the orbit camera")
+    tangent = r / (STAGE_DISTANCE**2 - r**2) ** 0.5
+    return 0.455 * 720.0 / (STAGE_FOCAL * tangent)
+
+
 def make_stage_cam(
     yaw_deg: float = 0.0,
     pitch_deg: float = 0.0,
@@ -127,8 +151,8 @@ def make_stage_cam(
     R = Rotation.from_euler("yx", [-float(yaw_deg), float(pitch_deg)], degrees=True).as_matrix().astype(np.float32)
     W = np.eye(4, dtype=np.float32)
     W[:3, :3] = R
-    W[:3, 3] = np.array([0.0, 0.0, 1900.0], dtype=np.float32) - R @ np.array([4.0, 14.0, -4.0], dtype=np.float32)
-    f = 4240.0 * (float(res) / 720.0) * float(zoom)
+    W[:3, 3] = np.array([0.0, 0.0, STAGE_DISTANCE], dtype=np.float32) - R @ np.array(STAGE_PIVOT, dtype=np.float32)
+    f = STAGE_FOCAL * (float(res) / 720.0) * float(zoom)
     K = np.array([[f, 0.0, res * 0.5], [0.0, f, res * 0.5], [0.0, 0.0, 1.0]], dtype=np.float32)
     if device is None:
         return W, K

@@ -31,10 +31,12 @@ def _empty(path):
 
 
 def fit_rest(ctx: AssetContext, cap: RegisteredCapture, out: str | Path, *,
-             epochs: int = 9, detail_epochs: int = 9) -> Path:
+             epochs: int = 9, detail_epochs: int = 9, angular_epochs: int = 0) -> Path:
     """Reconstruct canonical and mobile fields, keeping photographed hair anisotropy."""
     if min(epochs, detail_epochs) < 1:
         raise ValueError("Both neutral passes need at least one epoch")
+    if angular_epochs < 0:
+        raise ValueError("Expected a nonnegative angular epoch count")
     if ctx.rest_mesh is None or not ctx.rest_mesh.is_file():
         raise ValueError("Set rest_mesh to the registered free-space field with the ordered hair tail")
     root = _empty(out)
@@ -44,13 +46,22 @@ def fit_rest(ctx: AssetContext, cap: RegisteredCapture, out: str | Path, *,
     seq = cap.sequence
     imgs = np.array(seq.source[seq.dyn_size:])
     views = (seq.scene["W"], seq.scene["K"], imgs)
+    original = np.load(cap.original_neutral, mmap_mode="r") if cap.original_neutral is not None else None
     rest = train_canonical_rest(avatar, *views, root / "canonical",
-                                orig_field_npz=ctx.rest_mesh, split=seq.split, epochs=epochs)
+                                orig_field_npz=ctx.rest_mesh, split=seq.split, epochs=epochs, original_u8=original)
     detail = train_detail_rest(avatar, rest, *views, root / "detail",
-                               split=seq.split, epochs=detail_epochs)
-    mobile = recombine_mobile_rest(avatar, detail, root / "mobile")
-    report = dict(epochs=epochs, detail_epochs=detail_epochs, hair_source_sha256=file_sha256(ctx.rest_mesh),
+                               split=seq.split, epochs=detail_epochs, original_u8=original)
+    initial = recombine_mobile_rest(avatar, detail, root / ("assembled" if angular_epochs else "mobile"))
+    mobile = initial
+    if angular_epochs:
+        from .angular import fit_angles
+
+        del imgs, views, avatar
+        mobile = fit_angles(ctx, seq, initial, root / "mobile" / "rest.pt", angular_epochs)
+    report = dict(epochs=epochs, detail_epochs=detail_epochs, angular_epochs=angular_epochs,
+                  assembled_sha256=file_sha256(initial), hair_source_sha256=file_sha256(ctx.rest_mesh),
                   parent_sha256=file_sha256(ctx.resolve_stage2()), mobile_sha256=file_sha256(mobile),
+                  paired_backing=original is not None,
                   orbit_train=seq.split.neutral_train().tolist(), orbit_check=list(seq.split.neutral_check))
     (root / "fit.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return mobile

@@ -201,7 +201,8 @@ class Material:
         enable_slide: bool = True,
         device: torch.device | str = "cuda",
     ):
-        ensure_gsplat(ctx.gsplat_cuda_dir)
+        if torch.device(device).type == "cuda":
+            ensure_gsplat(ctx.gsplat_cuda_dir)
         self.ctx = ctx
         r, m, D, P = load_base_state(ctx, device=device)
         self.r, self.m, self.P = r, m, P

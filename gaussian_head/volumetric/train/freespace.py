@@ -20,6 +20,7 @@ import torch
 import torch.nn.functional as F
 
 from ..raster import C0, T, ensure_gsplat
+from .backing import PhotographicBacking
 from .data import DEFAULT_NEUTRAL_CHECK
 from .losses import at_rate, freespace_crit, make_optimizer
 
@@ -42,7 +43,9 @@ def _draw_freespace(
     bg: torch.Tensor,
     res: int = 720,
     eps: float = 0.15,
-) -> torch.Tensor:
+    *,
+    with_alpha: bool = False,
+) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     rasterization, _ = ensure_gsplat()
     x, q, s, o, c = data[:5]
     degree = None
@@ -53,7 +56,8 @@ def _draw_freespace(
         x, q, s, o, c, W[None], K[None], res, res,
         packed=False, eps2d=eps, near_plane=1.0, far_plane=5000.0, sh_degree=degree,
     )
-    return rgb[0] + (1.0 - a[0]) * bg
+    image = rgb[0] + (1.0 - a[0]) * bg
+    return (image, a[0]) if with_alpha else image
 
 
 def train_freespace_3dgs(
@@ -130,6 +134,7 @@ def upgrade_freespace_sh3(
     holdout: tuple[int, ...] = DEFAULT_NEUTRAL_CHECK,
     epochs: int = 8,
     sh_degree: int = 3,
+    original_u8: np.ndarray | None = None,
     device: str = "cuda",
     seed: int = 57,
 ) -> dict[str, np.ndarray]:
@@ -168,13 +173,17 @@ def upgrade_freespace_sh3(
     schedule = [1.0, 0.93, 0.80, 0.63, 0.50, 0.34, 0.22, 0.13, 0.085, 0.05]
     train_ids = [i for i in range(len(W)) if i not in holdout]
     res = int(rgba_u8.shape[1])
+    pair = PhotographicBacking(original_u8, rgba_u8.shape, train_ids, dev) if original_u8 is not None else None
 
     for ep in range(epochs):
         at_rate(opt, schedule[min(ep, len(schedule) - 1)])
         for j in rng.permutation(train_ids):
             opt.zero_grad(set_to_none=True)
-            pred = _draw_freespace(current_cloud(), W[j], K[j], bg, res=res)
-            loss = freespace_crit(pred, goal(j))
+            pred, alpha = _draw_freespace(current_cloud(), W[j], K[j], bg, res=res, with_alpha=True)
+            target = goal(j)
+            loss = freespace_crit(pred, target)
+            if pair is not None:
+                loss = loss + pair.loss(j, pred, alpha, target, bg)
             loss.backward()
             opt.step()
 
@@ -274,6 +283,24 @@ def skin_volume_mask(x: np.ndarray) -> np.ndarray:
     )
 
 
+def _cervical_share(weights, triangles, face, bary):
+    """Share of optical depth represented by the photographed neck volume.
+
+    The lower rim of the GNM template can extend well beyond the captured
+    bust. Skinning weight follows this subject's jaw and lateral neck. Use
+    the same continuous coordinate on the chart and the projected free field.
+    """
+    w = (weights[triangles[face]] * bary).sum(axis=1)
+    t = ((w - 0.42) / 0.28).clip(0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _share_opacity(opacity, share):
+    """Factor transmittance so overlapping copies do not double extinction."""
+    t = -np.expm1(share * np.log1p(-np.minimum(opacity, 1.0 - 1.e-7)))
+    return np.where(share >= 1.0, opacity, t).astype(opacity.dtype)
+
+
 def separate_hair_ears_and_resample_skin(
     static_cloud: dict[str, np.ndarray],
     F_idx: np.ndarray,
@@ -284,6 +311,8 @@ def separate_hair_ears_and_resample_skin(
     neutral_K: np.ndarray,
     neutral_images: np.ndarray,
     seed: int = 1001,
+    *,
+    neck_weights: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """Preserve free volumetric hair wisps and ears while fitting & resampling smooth skin surfels."""
     rng = np.random.default_rng(seed)
@@ -426,6 +455,22 @@ def separate_hair_ears_and_resample_skin(
             s[ii, :2] = s[ii, :2].clip(0.214, 0.50)
         c[ii] = (0.09 * c[ii] + 0.91 * base).clip(0.005, 0.965)
         H[ii] *= 0.15 if material in (1, 2, 5) else 0.37
+
+    if neck_weights is not None:
+        weights = np.asarray(neck_weights, dtype=np.float32)
+        if (weights.shape != (n_v,) or not np.isfinite(weights).all() or
+                weights.min() < -1.e-4 or weights.max() > 1.0001):
+            raise ValueError("Expected one finite neck weight per GNM vertex")
+        # Keep the original anisotropic Gaussians with their measured SH,
+        # including the underside. Never grow opaque template skin below it.
+        free = _cervical_share(weights, F_idx, f, w)
+        extra = (kd == 0) & ~keep & (free > 0)
+        o[extra] = _share_opacity(o[extra], free[extra])
+        keep |= extra & (o > 1.e-4)
+        chart = 1.0 - _cervical_share(weights, F_idx, ids, bary)
+        op = _share_opacity(op, chart)
+        live = op > 1.e-4
+        p, N_n, size, op, col, ids, bary = (v[live] for v in (p, N_n, size, op, col, ids, bary))
 
     src = np.r_[a_idx, np.flatnonzero((kd >= 3) & (kd <= 8)), np.flatnonzero(keep)]
     tag = np.r_[np.zeros(len(p), "i4"), kd[src]]

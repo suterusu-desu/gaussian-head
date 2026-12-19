@@ -25,6 +25,7 @@ from .appearance_eyes import EyeSamples, _parameters
 from .finish import source
 from .ocular import aperture
 from .pipeline import _write
+from .visible_aperture import visibility_gains
 
 
 def temporal_pairs(seq, gaze, visible):
@@ -55,6 +56,22 @@ def exposure_loss(error, visibility, coords, weight):
     return ((0.41 * photo + 0.043 * veil + 0.038 * veil.square()) * weight).sum() / weight.sum().clamp_min(
         40.0
     )
+
+
+def white_visibility_loss(error, rays, coords, weight):
+    """Encourage globe visibility under a false veil, without rewarding extra shine.
+
+    Require a real RGB shortfall and weak direct light. Both are detached
+    confidence estimates. Only the projected globe coverage has a gradient.
+    """
+    if not weight.numel():
+        return error.new_zeros(())
+    u, v = coords
+    light = rays.detach()[v, u, :3].mean(1)
+    deficit = -error.detach()[v, u].mean(1)
+    trust = ((deficit - 0.020) / 0.075).clamp(0.0, 1.0) * ((0.055 - light) / 0.035).clamp(0.0, 1.0)
+    veil = (0.925 - rays[v, u, 3].clamp(0.0, 1.0)).clamp_min(0.0)
+    return (weight * trust * (0.024 * veil + 0.020 * veil.square())).sum() / weight.sum().clamp_min(40.0)
 
 
 def held_views(seq, visible):
@@ -115,12 +132,18 @@ class MotionSamples(EyeSamples):
         elif i < self.S.size:
             if i not in self.apertures:
                 coords, channels = aperture(self.S, i)
+                extra, gain = visibility_gains(self.S, i, coords, channels[:, 0])
                 self.apertures[i] = (
                     torch.as_tensor(coords, device=self.dev, dtype=torch.long).T,
                     A.x.new_tensor(channels[:, 0]),
+                    torch.as_tensor(extra, device=self.dev, dtype=torch.long).T,
+                    A.x.new_tensor(gain),
                 )
             # The witness channels are reflected RGB followed by composited globe coverage.
-            loss = loss + exposure_loss(error, rays[..., 3], *self.apertures[i])
+            measured, evidence, extra, gain = self.apertures[i]
+            loss = loss + exposure_loss(error, rays[..., 3], measured, evidence)
+            if gain.numel():
+                loss = loss + white_visibility_loss(error, rays, extra, gain)
             box = self.boxes[i]
             loss = loss + 1.8 * radius_loss(rgb[box], target[box])
         return loss, error

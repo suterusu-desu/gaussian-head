@@ -105,6 +105,19 @@ def check_parity_thresholds(peak: dict[str, float]) -> None:
 
 FrameCallback = Callable[[str, float, float, np.ndarray, np.ndarray], None]
 
+# Pad the old 800px/0.94 camera without reducing the projected pixel scale.
+AUDIT_RESOLUTION = 1152
+AUDIT_ZOOM = 800 * 0.94 / AUDIT_RESOLUTION
+HEIGHTS = {
+    "crown": (-np.inf, -61.0),
+    "forehead": (-36.0, -14.0),
+    "eye_line": (-14.0, 21.0),
+    "cheek": (21.0, 48.0),
+    "mouth": (48.0, 89.0),
+    "jaw": (89.0, 121.0),
+    "neck": (121.0, np.inf),
+}
+
 
 def _observe(stage, q, res, camera=None, *, measure=True):
     e, g, w, k = stage.prepare(q, n=res)
@@ -119,14 +132,18 @@ def _observe(stage, q, res, camera=None, *, measure=True):
     visibility = None
     with torch.set_grad_enabled(measure):
         c = color.detach().requires_grad_(measure)
-        image = stage.raster((x, cov, opacity, c), W, K, res)[0]
+        image, alpha = stage.raster((x, cov, opacity, c), W, K, res)[:2]
         if measure:
             visibility = torch.autograd.grad(image[..., 0].sum(), c)[0][:, 0].detach()
             if not torch.isfinite(visibility).all():
                 raise ValueError("Non-finite compositing weights")
     if not torch.isfinite(image).all() or not torch.isfinite(x).all():
         raise ValueError("Non-finite render or position")
-    return x, visibility, u8(image), (W, K)
+    if alpha is None or alpha.numel() != res * res or not torch.isfinite(alpha).all():
+        raise ValueError("Expected a finite full-frame alpha channel")
+    a = alpha.detach().reshape(res, res)
+    edge = torch.stack([a[:4].max(), a[-4:].max(), a[:, :4].max(), a[:, -4:].max()])
+    return x, visibility, u8(image), (W, K), float(edge.max())
 
 
 def _project(x, W, K):
@@ -185,8 +202,8 @@ def unmasked_band_displacement_audit(
     y_min: float = -61.0,
     y_max: float = -36.0,
     yaws: tuple[float, ...] = (0.0, -30.0, 30.0),
-    res: int = 800,
-    zoom: float = 0.94,
+    res: int = AUDIT_RESOLUTION,
+    zoom: float = AUDIT_ZOOM,
     *,
     name: str | None = None,
     out: Path | None = None,
@@ -218,7 +235,8 @@ def unmasked_band_displacement_audit(
         raise ValueError("Invalid panel name")
     for yaw in yaws:
         q0 = dict(base_controls, yaw=float(yaw), zoom=float(zoom))
-        x0, v0, first, camera = _observe(stage, q0, res)
+        x0, v0, first, camera, boundary = _observe(stage, q0, res)
+        edge_max = boundary
         # Graph replay writes through the same storage for every pose.
         rest = x0.clone(), v0.clone()
         camera = tuple(t.clone() for t in camera)
@@ -230,8 +248,11 @@ def unmasked_band_displacement_audit(
                 x, v = rest
                 rgb = first
             else:
-                x, v, rgb, _ = _observe(stage, q, res, camera)
-            samples.append(dict(level=float(level), **_band_row(rest, (x, v), camera, y_min, y_max)))
+                x, v, rgb, _, boundary = _observe(stage, q, res, camera)
+            edge_max = max(edge_max, boundary)
+            bands = {key: _band_row(rest, (x, v), camera, lo, hi) for key, (lo, hi) in HEIGHTS.items()}
+            samples.append(dict(level=float(level), bands=bands, edge_alpha=boundary,
+                                **_band_row(rest, (x, v), camera, y_min, y_max)))
             if i in (0, 10, 20):
                 images.append(rgb)
             if on_frame is not None:
@@ -242,7 +263,8 @@ def unmasked_band_displacement_audit(
             # stale cached poses and non-reversible transitions.
             for level in [1.0] * 8 + [i / 20 for i in reversed(range(20))] + [0.0] * 7:
                 q = dict(q0, **{sweep_key: level})
-                _, _, rgb, _ = _observe(stage, q, res, camera, measure=False)
+                _, _, rgb, _, boundary = _observe(stage, q, res, camera, measure=False)
+                edge_max = max(edge_max, boundary)
                 on_frame(name, yaw, level, rgb, _diff6(first, rgb))
             if not np.array_equal(first, rgb):
                 raise RuntimeError("Rest render changed on release")
@@ -251,6 +273,8 @@ def unmasked_band_displacement_audit(
         if out is not None:
             _write_panel(out, f"{name}_{label}", images)
         per_yaw[label] = {
+            "edge_alpha": edge_max,
+            "crown_max_px": max(row["bands"]["crown"]["max_px"] for row in samples),
             "max_mm": max(row["max_mm"] for row in samples),
             "max_px": max(row["max_px"] for row in samples),
             "min_visible_band_splats": min(row["visible"] for row in samples),
@@ -261,6 +285,8 @@ def unmasked_band_displacement_audit(
         "total_gaussians": total_splats,
         "part_inventory": part_inventory,
         "band_y_mm": [y_min, y_max],
+        "edge_alpha": max(row["edge_alpha"] for row in per_yaw.values()),
+        "crown_max_px": max(row["crown_max_px"] for row in per_yaw.values()),
         "min_visible_band_splats": min(row["min_visible_band_splats"] for row in per_yaw.values()),
         "max_mm": max(row["max_mm"] for row in per_yaw.values()),
         "max_px": max(row["max_px"] for row in per_yaw.values()),
@@ -272,15 +298,16 @@ def fixed_blink_audit(
     stage,
     out: str | Path | None = None,
     *,
-    res: int = 800,
-    zoom: float = 0.94,
+    res: int = AUDIT_RESOLUTION,
+    zoom: float = AUDIT_ZOOM,
     on_frame: FrameCallback | None = None,
 ) -> dict[str, Any]:
     """Run 21 levels per view and save full-frame rest/half/peak + 6x differences.
 
     The callback receives (name, yaw, level, rgb, difference_6x) for 56 frames
-    per view per sweep. The numerical gate concerns hairline motion only. Check
-    the panels for whole-head coverage, lid closure and appearance changes.
+    per view per sweep. Require less than 0.01 pixel of incidental hairline
+    motion in every blink, including a preloaded brow and upward gaze. Check the
+    panels for whole-head coverage, lid closure and appearance changes.
     """
     directory = Path(out) if out is not None else None
     sweeps = [
@@ -296,12 +323,12 @@ def fixed_blink_audit(
             name=name, out=directory, on_frame=on_frame,
         )
         report[key] = sweep
-        if sweep["min_visible_band_splats"] < 1000:
+        if sweep["min_visible_band_splats"] < 1000 or sweep["edge_alpha"] >= 0.5 / 255.0:
             report["passed"] = False
         if limit is None:
             if sweep["max_mm"] < 0.50:
                 report["passed"] = False
-        elif sweep["max_mm"] > limit or sweep["max_px"] > 0.25 * res / 800:
+        elif sweep["max_mm"] > limit or max(sweep["max_px"], sweep["crown_max_px"]) >= 0.01:
             report["passed"] = False
     if directory is not None:
         (directory / "volumetric_verify.json").write_text(

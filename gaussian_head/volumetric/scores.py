@@ -279,6 +279,18 @@ def alma(fps: int = 60, first_read: bool = False, *, reversal: str = "balanced")
     return retime(s, exact=(reversal == "measured"))
 
 
+def laugh_effort(fps: int = 60) -> Score:
+    """Exercise the calibrated extension without altering the comparison scores."""
+    s = Score(fps)
+    s.chapter("Open smile").hold(0.32).then(0.62, jaw=1.0).then(0.56, smile=1.0).hold()
+    s.chapter("Laugh effort").then(0.65, joy=1.0, linear=True).hold(0.25).blink().hold(0.2)
+    s.chapter("Hold and turn").then(0.75, yaw=-36.0, pitch=-18.0).hold(0.35)
+    s.then(1.2, yaw=36.0, pitch=-18.0).hold(0.35).then(0.68, yaw=0.0, pitch=0.0)
+    s.chapter("Opposing gesture").then(0.36, pucker=0.45).hold(0.12).then(0.36, pucker=0.0)
+    s.chapter("Release").then(0.65, joy=0.0, linear=True).hold(0.25).rest(0.72).hold(0.32)
+    return s
+
+
 def closure(fps: int = 60) -> Score:
     """Fixed-camera reversible blink sweeps across 0 deg and +/-30 deg yaw."""
     q = Score(fps)

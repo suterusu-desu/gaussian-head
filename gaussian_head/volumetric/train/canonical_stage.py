@@ -19,6 +19,7 @@ import torch.nn.functional as F
 
 from ..base_rig import quat_to_rotmat, rotmat_to_quat
 from ..raster import C0, T, project, read_rest, save_torch, shade
+from .backing import PhotographicBacking
 from .data import SplitSpec, TrainingSamples
 from .losses import at_rate, band, make_optimizer, percept, radius_loss
 
@@ -84,6 +85,7 @@ def train_canonical_rest(
     out_dir: str | Path,
     *,
     orig_field_npz: Path | None = None,
+    original_u8: np.ndarray | None = None,
     split: SplitSpec | None = None,
     epochs: int = 8,
     eps: float = 0.09,
@@ -117,13 +119,17 @@ def train_canonical_rest(
     rates = [(x, 0.012), (q, 0.0020), (ls, 0.007), (op, 0.026), (c, 0.0067), (H, 0.00125)]
     adam = make_optimizer(rates)
     train_ids = split.neutral_train()
+    pair = PhotographicBacking(original_u8, neutral_u8.shape, train_ids, dev) if original_u8 is not None else None
 
     for ep in range(1, epochs + 1):
         at_rate(adam, max(0.05, 0.5 + 0.5 * np.cos(np.pi * (ep - 1) / epochs)))
         for i in rng.permutation(train_ids):
             adam.zero_grad(set_to_none=True)
-            y = _draw_rest(base_avatar, V, field(), W[i], K[i], bg, eps)[0]
-            loss = percept(y, ims[i].float() / 255.0)
+            y, alpha, _, _ = _draw_rest(base_avatar, V, field(), W[i], K[i], bg, eps)
+            target = ims[i].float() / 255.0
+            loss = percept(y, target)
+            if pair is not None:
+                loss = loss + pair.loss(i, y, alpha, target, bg)
             reg = 0.002 * ((x - x0) / trust).square().mean() + 0.00022 * (ls - s0.log()).square().mean()
             (loss + reg).backward()
             for a, _ in rates:
@@ -221,6 +227,7 @@ def train_detail_rest(
     epochs: int = 9,
     focus: int = 2,
     seed: int = 217,
+    original_u8: np.ndarray | None = None,
 ) -> Path:
     """Adjoint-guided neutral volumetric subdivision and microtexture refinement."""
     split = split or SplitSpec(neutral_count=len(W_np))
@@ -234,6 +241,7 @@ def train_detail_rest(
     ims = torch.as_tensor(neutral_u8, dtype=torch.uint8, device=dev)
     bg = base_avatar.bg
     ids = split.neutral_train()
+    pair = PhotographicBacking(original_u8, neutral_u8.shape, ids, dev) if original_u8 is not None else None
 
     X, parents, src_eps = read_rest(source_rest_pt, device=dev)
     if ratio > 0:
@@ -262,10 +270,12 @@ def train_detail_rest(
         schedule = np.r_[ids, np.tile(sharp, focus)] if len(sharp) else ids
         for i in rng.permutation(schedule):
             adam.zero_grad(set_to_none=True)
-            pred = _draw_rest(base_avatar, V, field(), W[i], K[i], bg, eps)[0]
+            pred, alpha, _, _ = _draw_rest(base_avatar, V, field(), W[i], K[i], bg, eps)
             tar = ims[i].float() / 255.0
             gain = 1.35 if i < 30 else (0.88 if i < 240 else 0.52)
             loss = percept(pred, tar) + gain * radius_loss(pred, tar)
+            if pair is not None:
+                loss = loss + pair.loss(i, pred, alpha, tar, bg)
             reg = 0.001 * ((x - x0) / trust).square().mean() + 0.00015 * (ls - ref_s).square().mean()
             (loss + reg).backward()
             for a, _ in rates:

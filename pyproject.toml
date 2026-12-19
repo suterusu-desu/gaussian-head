@@ -50,6 +50,7 @@ include = ["gaussian_head*"]
 
 [tool.setuptools.package-data]
 "gaussian_head.volumetric.accel" = ["*.cu"]
+"gaussian_head.volumetric.oral_field" = ["*.cpp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

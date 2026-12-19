@@ -11,7 +11,7 @@ import torch
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
-from .raster import make_stage_cam
+from .raster import inspection_zoom, make_stage_cam
 from .stage import VolumetricStage
 from .studio_tracks import difference
 
@@ -81,13 +81,18 @@ class Renderer(QThread):
         )
         prev = None
         open_frame = None
+        lens = None
         self.ready.emit({"count": len(s.A.x), "device": torch.cuda.get_device_name(s.device)})
         while True:
             request = self.next()
             if request is None:
                 break
             start = time.perf_counter()
-            _, k, i, q, locked, n, inspect = request
+            num, k, i, q, locked, n, inspect, whole = request
+            if whole:
+                if lens is None:
+                    lens = inspection_zoom(s.A.x, s.A.s, s.A.o)
+                q = dict(q, zoom=lens)
             track = settings.tracks[k]
             raw = pose = None
             if track.tracked:
@@ -102,14 +107,21 @@ class Renderer(QThread):
                 e, g, w, intr = s.prepare(q, n)
             if track.blink and inspect:
                 ref = {key: v for key, v in q.items() if key not in ("blink", "blink_l", "blink_r")}
-                if (ref, n) != prev:
+                if (ref, n, whole) != prev:
                     e0, g0, w0, k0 = s.prepare(ref, n)
                     if not (np.array_equal(w, w0) and np.array_equal(intr, k0)):
                         raise RuntimeError("Blink reference camera changed")
-                    open_frame = s.read(s.render(e0, g0, w0, k0, n, presentation_base=3)).copy()
-                    prev = (ref, n)
+                    open_frame = s.read(s.render(e0, g0, w0, k0, n, presentation_base=None if whole else 3)).copy()
+                    prev = (ref, n, whole)
                 raw = open_frame
-            y = s.render(e, g, w, intr, n, torso=pose, presentation_base=None if locked else 3)
+            edge = None
+            if whole:
+                y, alpha = s.render(e, g, w, intr, n, torso=pose, return_alpha=True)
+                edge = float(torch.stack([a.amax() for a in
+                                          (alpha[:4], alpha[-4:], alpha[:, :4], alpha[:, -4:])]).amax())
+            else:
+                y = s.render(e, g, w, intr, n, torso=pose, presentation_base=None if locked else 3)
+            request = num, k, i, q, locked, n, inspect, whole, edge
             rendered = s.read(y)
             residual = None
             if inspect and raw is not None:

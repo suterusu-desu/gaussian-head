@@ -8,6 +8,7 @@ import torch
 import torch.nn.functional as F_nn
 
 from ..volumetric.base_rig import OfficialGNMRig, PART_HAIR, PART_SKIN, PART_MOUTH_SOCK, PART_TONGUE
+from ..volumetric.context import file_sha256
 from ..volumetric.raster import ensure_gsplat
 from ..volumetric.train.data import SplitSpec
 from ..volumetric.train.losses import (
@@ -16,6 +17,7 @@ from ..volumetric.train.losses import (
 from .field_model import SurfHeadAvatar
 from .field_delta import BlockDiagonalDeltas
 from .field_densify import BindingDensifier
+from .precision import sensor_sigmas
 
 class FittingRig(OfficialGNMRig):
     """Differentiable lid and lip clearance penalties for pose fitting."""
@@ -80,7 +82,15 @@ def make_roi_box(xy_478: np.ndarray, mode: str, res: int = 720):
 class DatasetBank:
     """Neutral, held and dynamic capture arrays with validation frames excluded."""
 
-    def __init__(self, data:Path,device='cuda'):
+    def __init__(self, data:Path,device='cuda', *, predicted=False, closure=False):
+        if closure and not predicted:
+            raise ValueError("Measured closure requires GNM Prediction poses")
+        self.closure_hash = file_sha256(data / "tracks/closure.npz") if closure else None
+        self.contact_rows = {}
+        if closure:
+            with np.load(data / "tracks/closure.npz") as contact:
+                self.contact_rows = {int(row): j for j, row in enumerate(contact["frames"])}
+        self.predicted = predicted
         self.dev = torch.device(device)
         split=SplitSpec()
         self.neutral_ids=split.neutral_train()
@@ -104,8 +114,14 @@ class DatasetBank:
         if self.main.shape != (1513,720,720,3) or self.main.dtype!=np.uint8 or len(W)!=361 or len(self.W_dyn)!=1152:
             raise ValueError('Expected 1152 moving and 361 neutral 720px RGB frames with matching cameras')
 
-        self.e_dyn_init = torch.as_tensor(al['e'], dtype=torch.float32, device=self.dev)
-        self.g_dyn_init = torch.as_tensor(al['look'], dtype=torch.float32, device=self.dev)
+        if predicted:
+            from .parent_pose import predicted_poses
+            performance, holds = predicted_poses(data, closure=closure)
+            print("Initializing all 5 performances and 4 studies from GNM Prediction v4", flush=True)
+        else:
+            performance = np.column_stack([al['e'], al['look']])
+        self.e_dyn_init = torch.as_tensor(performance[:, :383], dtype=torch.float32, device=self.dev).contiguous()
+        self.g_dyn_init = torch.as_tensor(performance[:, 383:], dtype=torch.float32, device=self.dev).contiguous()
         self.e_dyn = torch.nn.Parameter(self.e_dyn_init.clone())
         self.g_dyn = torch.nn.Parameter(self.g_dyn_init.clone())
 
@@ -129,7 +145,7 @@ class DatasetBank:
                 raw=raw,
                 xy=f['xy'],
             )
-            u = f['u']
+            u = holds[k] if predicted else f['u']
             if k in (1, 2, 3):
                 e_i = torch.as_tensor(u[:383], dtype=torch.float32, device=self.dev)
                 g_i = torch.as_tensor(u[383:], dtype=torch.float32, device=self.dev)
@@ -141,21 +157,6 @@ class DatasetBank:
             self.stereo_e[k] = torch.nn.Parameter(e_i.clone())
             self.stereo_g[k] = torch.nn.Parameter(g_i.clone())
 
-        v4_fits_path = data / 'gnm_v4_fits.npz'
-        if v4_fits_path.exists():
-            vf = np.load(v4_fits_path)
-            with torch.no_grad():
-                self.e_dyn_init[912:1152].copy_(torch.as_tensor(vf['take5_e'], dtype=torch.float32, device=self.dev))
-                self.g_dyn_init[912:1152].copy_(torch.as_tensor(vf['take5_g'], dtype=torch.float32, device=self.dev))
-                self.e_dyn.copy_(self.e_dyn_init)
-                self.g_dyn.copy_(self.g_dyn_init)
-                for k in (1, 2, 3, 4):
-                    self.stereo_e_init[k].copy_(torch.as_tensor(vf[f'stereo{k}_e'], dtype=torch.float32, device=self.dev))
-                    self.stereo_g_init[k].copy_(torch.as_tensor(vf[f'stereo{k}_g'], dtype=torch.float32, device=self.dev))
-                    self.stereo_e[k].copy_(self.stereo_e_init[k])
-                    self.stereo_g[k].copy_(self.stereo_g_init[k])
-            print('Loaded official Google GNM v4.0 FirstOrderFitter + GMR-v4 fits (stereo 1..4 + Take 5)', flush=True)
-
         self.e_zero = torch.zeros(383, dtype=torch.float32, device=self.dev)
         self.g_zero = torch.zeros(2, dtype=torch.float32, device=self.dev)
 
@@ -165,13 +166,16 @@ class DatasetBank:
             glr = np.load(glr_path)
             self.lm_idx = torch.as_tensor(glr['landmark_indices'], dtype=torch.long, device=self.dev)
             self.dyn_glr_xy = torch.as_tensor(glr['dyn_xy'], dtype=torch.float32, device=self.dev)
-            self.dyn_glr_sig = torch.as_tensor(glr['dyn_sig'], dtype=torch.float32, device=self.dev)
+            sig = sensor_sigmas(glr['dyn_xy'], glr['dyn_sig'])
+            self.dyn_glr_sig = torch.as_tensor(sig, dtype=torch.float32, device=self.dev)
             self.dyn_glr_ok = glr['dyn_ok']
             self.stereo_glr = {}
             for k in (1, 2, 3, 4):
+                xy = glr[f'stereo{k}_xy']
+                sig = sensor_sigmas(xy, glr[f'stereo{k}_sig'], padded=(data / f'native{k}.npy').is_file())
                 self.stereo_glr[k] = (
-                    torch.as_tensor(glr[f'stereo{k}_xy'], dtype=torch.float32, device=self.dev),
-                    torch.as_tensor(glr[f'stereo{k}_sig'], dtype=torch.float32, device=self.dev),
+                    torch.as_tensor(xy, dtype=torch.float32, device=self.dev),
+                    torch.as_tensor(sig, dtype=torch.float32, device=self.dev),
                     glr[f'stereo{k}_ok'],
                 )
             self.has_glr = True
@@ -190,18 +194,35 @@ class DatasetBank:
             return None, None
         return xy[idx], sig[idx]
 
+    @torch.no_grad()
+    def bind_closure(self, rig):
+        if self.closure_hash is None:
+            return
+        vertices = rig.forward(self.stereo_e_init[1], self.stereo_g_init[1])[0]
+        indices = np.concatenate([i[2:-2] for pair in rig.eye_rims for i in pair])
+        self.margin = torch.as_tensor(indices, dtype=torch.long, device=self.dev)
+        self.contact = vertices[self.margin].clone()
+        if self.contact_rows:
+            # These skin margins move only in the subject expression basis.
+            basis = rig.B_exp.reshape(383, -1, 3)[:, self.margin].reshape(383, -1)
+            motion = self.e_dyn_init[list(self.contact_rows)] @ basis
+            self.moving_contact = rig.V_rest[self.margin] + motion.reshape(-1, len(indices), 3)
+
     def pose_params(self):
         params = [self.e_dyn, self.g_dyn]
         for k in (1, 2, 3, 4):
             params.extend([self.stereo_e[k], self.stereo_g[k]])
         return params
 
-    def rig_reg(self, k: int, idx: int) -> torch.Tensor:
+    def rig_reg(self, k: int, idx: int, vertices=None) -> torch.Tensor:
         if k == 5:
             return self.e_zero.new_tensor(0.0)
         if k == 0:
             l = 1e-3 * (self.e_dyn[idx] - self.e_dyn_init[idx]).square().mean()
             l = l + 5e-3 * (self.g_dyn[idx] - self.g_dyn_init[idx]).square().mean()
+            if idx in self.contact_rows:
+                measured = self.moving_contact[self.contact_rows[idx]]
+                l = l + 0.009 * F_nn.smooth_l1_loss(vertices[self.margin], measured, beta=0.25)
             # Temporal smoothness if interior frame of same clip
             if 1 <= idx < len(self.e_dyn) - 1 and not self.dyn_check[idx-1:idx+2].any():
                 # Avoid crossing take boundaries (192, 432, 672, 912)
@@ -209,8 +230,12 @@ class DatasetBank:
                     l = l + 3e-3 * (self.e_dyn[idx] - 0.5 * (self.e_dyn[idx - 1] + self.e_dyn[idx + 1])).square().mean()
             return l
         if k in (1, 2, 3):
-            # Allow blink/grin/AA official GNM expressions to find true closure/jaw opening freely with mild L2 anchor
-            return 2e-4 * (self.stereo_e[k] - self.stereo_e_init[k]).square().mean() + 2e-4 * self.stereo_e[k].square().mean()
+            loss = 2e-4 * (self.stereo_e[k] - self.stereo_e_init[k]).square().mean() + 2e-4 * self.stereo_e[k].square().mean()
+            if k == 1 and self.closure_hash is not None:
+                # Prevent the open-eye appearance at initialization from
+                # pulling both rims off the measured seam during optimization.
+                loss = loss + 0.012 * F_nn.smooth_l1_loss(vertices[self.margin], self.contact, beta=0.25)
+            return loss
         return 5e-4 * (self.stereo_e[4][idx] - self.stereo_e_init[4][idx]).square().mean() + 1e-3 * (self.stereo_g[4][idx] - self.stereo_g_init[4][idx]).square().mean()
 
     def get_sample(self, k: int, idx: int):
@@ -234,6 +259,10 @@ class DatasetBank:
 
 def load_stage1_into_model(model: SurfHeadAvatar, bank: DatasetBank, ckpt_path: Path):
     ckpt = torch.load(ckpt_path, map_location=model.rig.device, weights_only=True)
+    if (ckpt.get("volumetric", False), ckpt.get("predicted", False)) != (model.volumetric, bank.predicted):
+        raise ValueError("Resume with the same parent rasterizer and pose source as the binding pass")
+    if ckpt.get("closure_hash") != bank.closure_hash:
+        raise ValueError("Resume with the same measured closure as the binding pass")
     n_new = len(ckpt['binding'])
     if n_new != len(model.binding):
         for name in ('mu_local', 'q_local', 'log_s_local', 'op_logit', 'sh0', 'shN'):
@@ -253,10 +282,13 @@ def load_stage1_into_model(model: SurfHeadAvatar, bank: DatasetBank, ckpt_path: 
         for k in (1, 2, 3, 4):
             bank.stereo_e[k].copy_(ckpt['stereo_e'][k].to(bank.dev))
             bank.stereo_g[k].copy_(ckpt['stereo_g'][k].to(bank.dev))
-    print(f'Loaded {ckpt_path.name}: N={len(model.binding)} frozen-topology 2DGS surfels', flush=True)
+    print(f'Loaded {ckpt_path.name}: N={len(model.binding)} bound primitives', flush=True)
 
 def _save(path,model,bank,deltas=None):
     ckpt = {
+        'volumetric': model.volumetric,
+        'predicted': bank.predicted,
+        'closure_hash': bank.closure_hash,
         'model': model.state_dict(),
         'binding': model.binding.cpu(),
         'part_id': model.part_id.cpu(),
@@ -293,7 +325,7 @@ def align_poses(model,bank,steps,*,polish):
         for k,idx in batch:
             e,g,W,K,tgt,roi=bank.get_sample(k,idx)
             out=model.render(e,g,W,K,res=720,sh_degree=3,distloss=False,absgrad=False)
-            loss=photo_loss(out["rgb"],tgt,roi)+bank.rig_reg(k,idx)
+            loss=photo_loss(out["rgb"],tgt,roi)+bank.rig_reg(k,idx,out["V_def"])
             loss=loss+(.01 if polish else .015)*rig.eyeball_collision_loss(out["V_def"])
             if polish: loss=loss+.004*rig.sticky_lips_loss(out["V_def"])
             xy,sig=bank.get_glr(k,idx)
@@ -354,7 +386,7 @@ def train_binding(model,bank,total_steps):
                                neutral_fast=False)
             l_p = photo_loss(out['rgb'], tgt, roi)
             regs = model.regularization_losses(out, use_dist=use_dist, use_normal=use_norm)
-            l_r = sum(regs.values()) + bank.rig_reg(k, idx) + 0.015 * rig.eyeball_collision_loss(out['V_def'])
+            l_r = sum(regs.values()) + bank.rig_reg(k, idx, out['V_def']) + 0.015 * rig.eyeball_collision_loss(out['V_def'])
             g_xy, g_sig = bank.get_glr(k, idx)
             if g_xy is not None:
                 l_r = l_r + 1.5 * glr729_reprojection_loss(out['V_def'], W, K, bank.lm_idx, lm_w, g_xy, g_sig)
@@ -402,6 +434,8 @@ def train_binding(model,bank,total_steps):
         if step in (1, 100, 300, 600, 900, 1200, total_steps):
             print(f'  [1B step {step:4d}/{total_steps}] photo={step_photo:.4f} reg={step_reg:.4f} '
                   f'N={len(model.binding)} elapsed={time.time()-t_start:.1f}s', flush=True)
+
+
 def train_expression(model,bank,total_steps):
     """Learn constrained regional residuals on the completed parent topology."""
     rig=model.rig
@@ -409,6 +443,9 @@ def train_expression(model,bank,total_steps):
     t_start=time.time()
     lm_w=build_glr_landmark_weights(rig, bank.lm_idx) if bank.has_glr else None
 
+    # A binding pass can consume random samples for subdivision. A resumed
+    # expression pass must initialize the same residuals as an uninterrupted run.
+    torch.manual_seed(12001)
     deltas=BlockDiagonalDeltas(model).to(dev)
 
     opt = torch.optim.AdamW([
@@ -447,7 +484,7 @@ def train_expression(model,bank,total_steps):
                                neutral_fast=(k == 5), deltas=deltas)
             l_p = photo_loss(out['rgb'], tgt, roi)
             regs = model.regularization_losses(out, use_dist=True, use_normal=True)
-            l_r = sum(regs.values()) + out['delta_reg'] + bank.rig_reg(k, idx)
+            l_r = sum(regs.values()) + out['delta_reg'] + bank.rig_reg(k, idx, out['V_def'])
             if k != 5:
                 l_r = l_r + 0.01 * rig.eyeball_collision_loss(out['V_def']) + 0.003 * rig.sticky_lips_loss(out['V_def'])
                 g_xy, g_sig = bank.get_glr(k, idx)
@@ -476,7 +513,10 @@ def train_expression(model,bank,total_steps):
             print(f'  [S2 step {step:4d}/{total_steps}] photo={sp:.4f} reg={sr:.4f} elapsed={time.time()-t_start:.1f}s', flush=True)
     return deltas
 
-def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False):
+def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False,binding_only=False,
+               predicted=False,volumetric=False,closure=False):
+    if binding_only and resume:
+        raise ValueError("Cannot resume and stop at the same binding checkpoint")
     stage1=1600 if stage1 is None else stage1
     stage2=1800 if stage2 is None else stage2
     out=Path(out)
@@ -489,15 +529,18 @@ def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False
     ensure_gsplat(ctx.gsplat_cuda_dir)
     field=out/'field.npz'
     rig=FittingRig(replace(ctx,rest_mesh=field))
-    bank=DatasetBank(Path(captures))
+    bank=DatasetBank(Path(captures),predicted=predicted,closure=closure)
+    bank.bind_closure(rig)
     with np.load(field) as arrays:
-        model=SurfHeadAvatar(rig,arrays)
+        model=SurfHeadAvatar(rig,arrays,volumetric=volumetric)
     if resume:
         load_stage1_into_model(model,bank,first)
     else:
         align_poses(model,bank,align,polish=False)
         train_binding(model,bank,stage1)
         _save(first,model,bank)
+        if binding_only:
+            return
     model.rebuild_index_buffers()
     align_poses(model,bank,(align+1)//2,polish=True)
     deltas=train_expression(model,bank,stage2)

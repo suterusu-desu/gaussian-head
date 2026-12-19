@@ -33,6 +33,15 @@ def _sample_flow(flow: torch.Tensor, uv: torch.Tensor) -> torch.Tensor:
     return y.squeeze(-1).transpose(1, 2)
 
 
+def sensor_support(seq, xy, border=0):
+    """Exclude padding in a portrait's 720px tracking proxy, including flow."""
+    left = xy.new_full((len(xy), 1), float(border))
+    for group in seq.portraits:
+        left[seq.kind == group] += 90
+    x, y = xy.unbind(-1)
+    return (x > left) & (x < 720 - left) & (y > border) & (y < 720 - border)
+
+
 def register_temporal_tracks(
     ctx: AssetContext,
     seq: CaptureSequence,
@@ -47,6 +56,7 @@ def register_temporal_tracks(
     photo_weight: float = 0.74,
     reg_weight: float = 0.13,
     center_weight: float = 0.0,
+    margin_rows: np.ndarray | None = None,
     device: str = "cuda",
     seed: int = 551,
 ) -> Path:
@@ -134,7 +144,7 @@ def register_temporal_tracks(
     pairs = _sample_flow(flow, init_uv[:, :A_cnt])
     del flow
     support = T((G["skin_exterior"] | G["ears"])[candidates].astype("f"))
-    valid = ((init_uv[:, :A_cnt] > 10) & (init_uv[:, :A_cnt] < 710)).all(2)
+    valid = sensor_support(seq, init_uv[:, :A_cnt], border=10)
     track = init_uv[:, :A_cnt] + pairs[:, :, :2]
     err = pairs[:, :, :2].norm(dim=-1)
     quality = pairs[:, :, 2].square() * valid * support[None] / (1.0 + (err / 18.0) ** 2)
@@ -161,7 +171,7 @@ def register_temporal_tracks(
         if grp in G:
             lw[G[grp][p]] = coef
     wglr = T(lw).unsqueeze(0) * (2.8 / clean(seq.sigma).clamp(1.4, 14.0)).clamp(0.15, 2.0)
-    wglr *= ((fs > 0) & (fs < 720)).all(2).float()
+    wglr *= sensor_support(seq, fs).float()
 
     expected = clean(m["iris_xy"])
     good_iris = T(seen)
@@ -178,6 +188,15 @@ def register_temporal_tracks(
     yaw = T(np.abs(seq.wpi[:, 0, 2]))
     confidence = (1.0 - yaw**1.7).clamp_min(0.20)
     arc_w = wc.repeat_interleave(2, dim=1)[:, :, None] * confidence[:, None, None]
+    calibrated = margin_rows is not None and len(margin_rows) > 0
+    if calibrated:
+        # A photographed slit is not a binary seal. Its signed width and
+        # position were solved in 3D before binding. Do not also impose
+        # the generic closed-eye clearance in pixel space on those rows.
+        rows = torch.as_tensor(margin_rows, device=dev, dtype=torch.long)
+        margin = slice(A_cnt, A_cnt + eyes.size)
+        reference_lids = eval_points(seed_t)[rows, margin].detach()
+        arc_w[rows] = 0
     lip_xy = clean(m["lip_xy"])
     lip_w = clean(m["lip_conf"])[:, None, None] * confidence[:, None, None]
     lip_closed = clean(m["lip_closed"])
@@ -220,6 +239,10 @@ def register_temporal_tracks(
         lid_error = (_rho(yd - eye_bias, 0.42) * arc_w * vl).mean()
         eyegap = yd[:, 1::2] - yd[:, 0::2]
         lid_contact = (_rho(eyegap - 0.85, 0.35) * closed[:, :, None] * arc_w[:, 0::2]).mean()
+        if calibrated:
+            # The other registration terms average over the full sequence.
+            residual = V3[rows, margin] - reference_lids
+            lid_contact = lid_contact + (3.0 * len(margin_rows) / N) * _rho(residual, 0.22).mean()
         yd, vl = arc(lip, lip_xy)
         lip_error = (_rho(yd - lip_bias, 0.65) * lip_w * vl).mean()
         open_interior = yd[:, 1] - yd[:, 0]

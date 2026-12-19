@@ -8,7 +8,7 @@ Already have a build? [Open and validate it](#5-open-and-validate-the-head). For
 
 ## 1. Check your footage before training
 
-Use one subject, a pale neutral background, consistent lighting, **720 × 720 RGB at 24 fps**, and exactly the frame counts below. Keep the hair, ears and chin in frame during full-head shots. Keep a relaxed closed mouth, open eyes and a fixed expression through the neutral sweeps. Start each performance with five neutral frames.
+Use one subject, a pale neutral background, consistent lighting and **24 fps** with exactly the frame counts below. Record the two orbits and five performances at **720 × 720**. The last four studies also accept **720 × 960 portrait**. Keep the entire crown, loose hair, ears, chin and base of the neck in view during each sweep. Keep a relaxed closed mouth, open eyes and a fixed expression through the neutral sweeps. Start each performance with five neutral frames.
 
 | Files under `video/`, in capture order | Frames per file | What to record |
 | --- | ---: | --- |
@@ -19,7 +19,9 @@ Use one subject, a pale neutral background, consistent lighting, **720 × 720 RG
 | `right.mp4`, `left.mp4` | 240 | Right and left three-quarter expression performances |
 | `macro.mp4` | 240 | Close-up of the eyes, lips, teeth and changing gaze |
 | `closed.mp4`, `grin.mp4`, `vowel.mp4` | 240 | Move the camera around each sustained pose. Hold closed eyes, a toothy grin and an open vowel in separate clips. |
-| `gaze.mp4` | 240 | Close eye study with changing gaze |
+| `gaze.mp4` | 240 | Frontal eye study. Look straight ahead first, then hold each new gaze steady between saccades. |
+
+For a held pose, move the camera around a still face. Keep the teeth, eyelids and nostrils sharp through the turn. Portrait framing gives the moving face more vertical samples while keeping the whole head in view. Retain the original exposures. The fitter builds its own tracking proxy and uses native pixels for the final measurements and appearance fit.
 
 **Timing matters as much as length.** The fitter assigns meaning to specific frames. For example, it samples the quiet smile at frames 96–113 and the lip purse at 154–166, counting from zero. The frontal brow lift uses frames 38–45. A different performance at those times teaches the wrong controls even if all files decode.
 
@@ -29,7 +31,7 @@ Before capturing another person, review the [capture protocol](docs/RAW_VIDEO.md
 
 The commands below use **PowerShell on Windows** from the repository root, [uv](https://docs.astral.sh/uv/), Git and an NVIDIA GPU. Use a fresh shell and a short, private working path outside the checkout. The example puts the clips, environments and results beside the repository. Run the setup blocks in order. If a command fails, fix it before continuing.
 
-The reference machine had a 16 GB RTX 5080. Budget several hours for fitting and tens of GiB of free space for the environments, model cache, intermediate fields and review arrays. The first nine stages through `observations` took about 13 minutes and wrote about 5 GiB on this machine. These figures describe one capture. We haven't measured a minimum VRAM requirement.
+The reference machine had a 16 GB RTX 5080. Budget several hours for fitting and tens of GiB of free space for the environments, model cache, intermediate fields and review arrays. On one mixed square and portrait capture, the first nine stages through `observations` took about 71 minutes. The 729-point GLR ViT-Large landmark pass with one refinement took 55 of those minutes. The subsequent GMR and tracking solve took a further 41 minutes. Both run on CPU. We haven't measured a minimum VRAM requirement.
 
 ```powershell
 $work = Join-Path (Split-Path -Parent (Get-Location).Path) "head-work"
@@ -135,7 +137,7 @@ config = dict(
     dynamic_raw=["video/" + name + ".mp4" for name in ("quiet","front","right","left","macro")],
     held_raw=["video/" + name + ".mp4" for name in ("closed","grin","vowel","gaze")],
     gnm_model=str(head), landmarks=str(sparse), vertex_groups_dir=str(groups),
-    mesh_tflite=model.name,
+    mesh_tflite=model.name, normalize_head_frame=True, measure_gaze_holds=True,
 )
 if os.environ.get("GSPLAT_CUDA_DIR"):
     config["gsplat_cuda_dir"] = str(Path(os.environ["GSPLAT_CUDA_DIR"]).resolve(strict=True))
@@ -173,7 +175,7 @@ The [raw runner](gaussian_head/raw/pipeline.py) records completed subprocesses, 
 | Stages, in execution order | What to inspect |
 | --- | --- |
 | `prepare` → `observations` | Check `capture/scene.json` for recovered views and reprojection error. Inspect the footage if cameras fail or tracking loses the face. |
-| `cloud` → `rest` | Fit the free Gaussian cloud, bind it to the subject, train the parent, run GNM Prediction and build the rest field. |
+| `cloud` → `rest` | Fit the free Gaussian cloud and bind it to the subject. GNM Prediction and visible lid contact initialize the articulated parent. Train the parent and build the rest field. |
 | `motion` → `refine` | Register motion, train the response, measure where new Gaussians are needed and refine the denser field. |
 | `torso` → `controls` | Fit shoulder motion, appearance and independent controls. `capture.json` now describes the registered sequence. |
 | `oral` → `combine` | Calibrate the mouth, eyes, skin and hair. Reload `combined/actor.json` as the comparison point for the eye fit. |
@@ -210,9 +212,28 @@ $playback = "$run\playback\playback.json"
 ```
 
 - Open the full-head blink and difference plates at 0° and ±30°. `blink/volumetric_verify.json` measures all visible Gaussians in the forehead band regardless of label. A deliberate brow lift checks that the measurement can detect real movement.
-- Replay writes `rgb.npy` and `report.json` in a fresh output folder. Allow about 2.54 GiB for 1,752 RGB frames. Use [lossless reference comparison](docs/RETENTION.md) only when the source rows, poses and cameras match. Compare new fits visually in motion, including oblique angles and transition frames.
+- Replay writes `rgb.npy` and `report.json` in a fresh output folder. Allow about 2.54 GiB for 1,752 RGB frames. Use [lossless reference comparison](docs/RETENTION.md) only when the source rows, poses and cameras match.
+
+### Review every original frame
+
+For the full 108 seconds of video, use a new cache directory. Allow about 13 GiB for the uncompressed render arrays. The first command needs the GPU. The second uses the CPU and checks the original video hashes.
+
+```powershell
+& $py -m gaussian_head.volumetric.witness render $actor $registered "$run\witness"
+& $py -m gaussian_head.volumetric.witness film "$run\witness" "$run\raw.json" "$run\full-head.mp4"
+```
+
+Watch at 24 fps. Each frame shows the original exposure, the rendered head through the recorded lens on a pale backing, and the full head with one wider lens per take. All three panels use the original time. When the camera or control samples are sparse, the reviewer interpolates the **pose** and renders the 3D head again. It labels those frames `estimated pose`. Exclude them from measured comparisons. The wide view also reveals regions outside a close-up's sensor. Only the photographed area supplies evidence for those pixels.
+
+### Test extra capture coverage
+
+Keep `final/actor.json` as the primary result. The optional [eye and mouth calibration](docs/RAW_VIDEO.md#additional-camera-and-expression-studies) fits a second actor from the same eleven videos. A separate command lets you add upward or sideways gaze evidence, mouth corners and a laughing jaw study when available. Both variants load the original actor and keep their own measurements. Compare them in the same camera before choosing one.
 
 ## What has been reproduced
+
+**Current development checkpoint.** The corrected GLR ViT-Large tracker was exercised from eleven raw clips through the 7,200-step response refinement, with 361 neutral, 1,152 performance and 241 held views. The resulting 730,719-Gaussian field is an intermediate checkpoint. Appearance training and full motion validation of that actor remain open. For the last end-to-end R28r build, use revision `3f070d2` and its matching instructions.
+
+**R28r reference.** The following results describe the earlier pipeline and its original capture set.
 
 One private eleven-clip build recovered 361 neutral views, 1,152 performance frames and 239 held views. It produced a 769,456-Gaussian actor with live controls. The build ran in stages during development. Later fits reused verified intermediate outputs from those clips. A separate installed-package run reached `observations` in one invocation. We have yet to verify all 31 stages in a single uninterrupted run from a clean install.
 

@@ -10,6 +10,7 @@ import cv2 as cv
 import numpy as np
 
 from .measure import read_rgb
+from .framing import PORTRAIT_FROM_PROXY, sensor_intrinsics
 
 LIDS = (
     ([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133]),
@@ -148,9 +149,65 @@ def observe_eye(im, q, side):
     return np.stack([u, l]), np.array([evidence, width, closed, conf])
 
 
-def observe_mouth(im, q):
+def mouth_prior(q):
+    """Project the visible arcs of an open mouth without folding in the far corner."""
     prior = pairs(q, MOUTH, MX)
-    r, g, _b = cv.GaussianBlur(im.astype("f"), (7, 5), 1.55, sigmaY=1.0).transpose(2, 0, 1)[:, :, MX]
+    # A projected corner can double back on itself during an oblique turn.
+    # Interleaving the hidden section by x cuts a notch through the incisors.
+    opening = np.clip((q[14, 1] - q[13, 1] - 35.0) / 18.0, 0.0, 1.0)
+    if not opening:
+        return prior
+    for i, keys in enumerate(MOUTH):
+        poly = q[keys]
+        mid = len(poly) // 2
+        a = poly[: mid + 1, 0].argmin()
+        b = mid + poly[mid:, 0].argmax()
+        if a == 0 and b == len(poly) - 1:
+            continue
+        line = poly[a : b + 1]
+        pts = line[np.argsort(line[:, 0])]
+        result = np.interp(MX, *pts.T)
+        for j, direction in ((0, 1), (-1, -1)):
+            # Return to the corner beyond the visible arc.
+            offset = (pts[j, 0] - MX) * direction
+            result += np.clip(offset / 9.0, 0, 1) * (poly[j, 1] - result)
+        prior[i] += opening * (result - prior[i])
+    return prior
+
+
+def enamel_return(r, g, b, prior, edge):
+    """Track the lip where ivory transitions to tissue on a widely opened jaw."""
+    y = np.arange(len(r))[:, None]
+    red, blue = r - g, b - g
+    ivory = (
+        np.clip((45 - red) / 22, 0, 1)
+        * np.clip((g - 68) / 48, 0, 1)
+        * np.clip((4 - blue) / 16, 0, 1)
+    )
+    active = np.clip((prior[1] - prior[0] - 39.0) / 12.0, 0, 1)
+    result = []
+    for k, sign in enumerate((1, -1)):
+        # Demand a run of enamel near the rim. Blend into the ordinary cavity
+        # detector where the tooth disappears, including a foreshortened corner.
+        dist = sign * (y - prior[k])
+        depth = (ivory * ((dist > -18) & (dist < 17))).sum(0)
+        weight = cv.GaussianBlur(np.clip((depth - 1.25) / 3.0, 0, 1)[None], (7, 1), 1.1)[0]
+        inside = np.roll(ivory, -sign * 6, axis=0)
+        # Upper lip casts a shadow on the enamel. The bottom teeth occlude
+        # the tongue before the red and blue channels rise back into the lip.
+        if k == 0:
+            score = 0.018 * (np.roll(r, 5, axis=0) - r) + 0.007 * (np.roll(g, -4, axis=0) - g)
+            score -= 0.019 * across(red, 4)
+        else:
+            score = 0.019 * across(red, 4) + 0.045 * across(blue, 4) + 0.006 * (np.roll(r, 5, axis=0) - r)
+        ridge = curve(score + 0.9 * inside - 0.72 * ivory, prior[k], 8.4, 1.25)
+        result.append(edge[k] + active * weight * (ridge - edge[k]))
+    return result
+
+
+def observe_mouth(im, q):
+    prior = mouth_prior(q)
+    r, g, b = cv.GaussianBlur(im.astype("f"), (7, 5), 1.55, sigmaY=1.0).transpose(2, 0, 1)[:, :, MX]
     y = np.arange(len(r))[:, None]
     # Interior includes enamel, tongue and cavity. A red-violet lip is
     # distinguishable from teeth by chroma and from the cavity by value.
@@ -188,6 +245,9 @@ def observe_mouth(im, q):
         u = curve(score_top - 1.6 * (y > u + 1), prior[0], 4.5)
         l = curve(score_bot - 1.6 * (y < l - 1), prior[1], 4.5)
         l = np.maximum(l, u)
+    if not closed and width >= 39 and teeth > 25:
+        u, l = enamel_return(r, g, b, prior, (u, l))
+        l = np.maximum(u, l)
     conf = (
         np.clip(max(teeth / 100.0, (width - 8.0) / 16.0, (cavity - 8.0) / 12.0), 0.12, 1.0)
         if not closed
@@ -466,20 +526,46 @@ def held_seam(im, p, side):
     return np.stack([X, line], 1) * s + off, reliable
 
 
+def held_plate(root, i, p, intrinsic):
+    """Search for thin optical boundaries before any resizing for registration."""
+    path = root / f"native{i}.npy"
+    if not path.is_file():
+        return read_rgb(root / f"matte{i}.npy"), p, intrinsic, None
+    rgb = np.load(path, mmap_mode="r", allow_pickle=False)
+    if rgb.ndim != 4 or rgb.shape[1:] != (960, 720, 3) or rgb.dtype != np.uint8:
+        raise ValueError(f"Invalid native portrait frames at {path}")
+    sensor = np.asarray(PORTRAIT_FROM_PROXY, dtype="f")
+    observed = p * sensor[0, 0] + sensor[:2, 2]
+    return rgb, observed, sensor_intrinsics(intrinsic, rgb.shape[1:3]), sensor
+
+
+def to_registration(z, sensor):
+    """Spatial points and distances have different transforms. Keep confidence unchanged."""
+    if sensor is None:
+        return
+    for key in ("eye_xy", "iris_xy", "glint_xy", "lip_xy", "seam_xy"):
+        if key in z:
+            z[key] = (z[key] - sensor[:2, 2]) / sensor[0, 0]
+    for key in ("eye_gap", "lip_gap"):
+        z[key] /= sensor[0, 0]
+
+
 def save_stereo(root, dest, rest, glr, gnm_model, groups, split):
     for i in range(1, 5):
         with np.load(root / f"fit{i}.npz") as fit:
             f = dict(fit)
-        rgb = read_rgb(root / f"matte{i}.npy")
         valid = np.flatnonzero(f["valid"])
         # Nonconsecutive clips and selected orbit samples. Never compute
         # inter-frame velocity across these jumps.
-        if not len(valid) or len(f["valid"]) != len(rgb):
+        if not len(valid):
             raise ValueError(f"Expected valid calibrated rows for hold {i}")
         p = held_hints(i, valid, f, glr, gnm_model, groups)
         if not np.isfinite(p).all():
             raise ValueError(f"Invalid held hints for hold {i}")
-        z = sequence(rgb[valid], p, f["W"][valid], f["K"], rest, set(range(len(valid))))
+        rgb, measured, intrinsic, sensor = held_plate(root, i, p, f["K"])
+        if len(f["valid"]) != len(rgb):
+            raise ValueError(f"Expected valid calibrated rows for hold {i}")
+        z = sequence(rgb[valid], measured, f["W"][valid], intrinsic, rest, set(range(len(valid))))
         z["hints"] = p
         widths = np.linalg.norm(p[:, [33, 362]] - p[:, [133, 263]], axis=2)
         z["eye_span"] = widths
@@ -489,7 +575,7 @@ def save_stereo(root, dest, rest, glr, gnm_model, groups, split):
         for key in ["eye_conf", "iris_conf", "glint_conf"]:
             z[key] *= viz
         if i == 1:
-            pairs = [held_seam(rgb[j], p[t], k) for t, j in enumerate(valid) for k in range(2)]
+            pairs = [held_seam(rgb[j], measured[t], k) for t, j in enumerate(valid) for k in range(2)]
             z["seam_xy"] = np.array([a for a, b in pairs], dtype="f").reshape(len(valid), 2, len(X), 2)
             z["seam_conf"] = np.array([b for a, b in pairs], dtype="f").reshape(len(valid), 2) * viz
             # For the known held blink report only the contact measurement
@@ -498,6 +584,11 @@ def save_stereo(root, dest, rest, glr, gnm_model, groups, split):
             z["eye_conf"] *= z["eye_closed"]
             z["iris_conf"][:] = 0.0
             z["glint_conf"][:] = 0.0
+        if i in (2, 3):
+            from .wet_rim import measure_open_study
+
+            measure_open_study(z, rgb, valid, glr, i, sensor)
+        to_registration(z, sensor)
         del z["flow"], z["patch"]
         z.update(
             check=np.isin(valid, split.stereo_check(valid)),

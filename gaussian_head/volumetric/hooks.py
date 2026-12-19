@@ -402,7 +402,7 @@ class Elevation(Brow):
 # ---------------------------------------------------------------------------
 
 
-def _canthus_support(A, vertex: bool = False) -> torch.Tensor:
+def _canthus_support(A, vertex: bool = False, *, pressure: bool = False):
     R = A.r
     X = R.V_rest if vertex else A.cf
     x, y, z = X.T
@@ -421,7 +421,13 @@ def _canthus_support(A, vertex: bool = False) -> torch.Tensor:
         pad = _step((y - 8.5) / 5.8)
         weight = _step((a - 15.0) / 10.0) * _step((65.0 - a) / 10.0) * _step((37.0 - y) / 12.0)
         safe = _step((distance - 1.8) / 4.0)
-    return weight * torch.maximum(corner, pad) * safe * _step((-z - 33.0) / 22.0) * eligible
+    support = weight * torch.maximum(corner, pad) * safe * _step((-z - 33.0) / 22.0) * eligible
+    if pressure:
+        # The fold runs lateral to the lid. Keep the same bare rim around the globe.
+        outer = _step((a - 36.0) / 5.0) * _step((67.0 - a) / 8.0) * _step((-z - 29.0) / 16.0)
+        height = _step((y + 10.0) / 6.0) * _step((29.0 - y) / 12.0)
+        return support, outer * height * _step((distance - 1.8) / 3.3) * eligible
+    return support
 
 
 def _canthus_recipe(command: torch.Tensor, *, aligned: bool = False):
@@ -456,13 +462,17 @@ class Canthus:
         self.aligned = bool(aligned)
         A = net.A
         poses = np.asarray(poses)
-        if poses.shape != (6, 385) or not np.isfinite(poses).all():
-            raise ValueError("expected 6 canonical GNM donors")
+        if poses.shape not in ((6, 385), (8, 385)) or not np.isfinite(poses).all():
+            raise ValueError("expected 6 or 8 finite canonical GNM donors")
         if command.shape != (4,) or command.device != A.x.device:
             raise ValueError("expected 4 device commands")
         self.cmd = command
+        self.paired = len(poses) == 8
         vmask = _canthus_support(A, True)
-        mmask = _canthus_support(A, False)
+        if self.paired:
+            mmask, broad = _canthus_support(A, pressure=True)
+        else:
+            mmask = _canthus_support(A)
         self.v = (vmask > 0.0001).nonzero().flatten()
         self.m = (mmask > 0.0001).nonzero().flatten()
         self.vw = vmask[self.v, None]
@@ -478,7 +488,8 @@ class Canthus:
         self.zero = A.x.new_zeros(385)
         v_list = []
         m_list = []
-        for sample in [self.zero, *torch.as_tensor(poses, dtype=A.x.dtype, device=A.x.device).unbind()]:
+        donors = torch.as_tensor(poses, dtype=A.x.dtype, device=A.x.device)
+        for sample in [self.zero, *donors[:6].unbind()]:
             e = sample[:383]
             V, extra, _, _ = net.correct(A.geometry(e, sample[383:]), e)
             v_list.append(V[self.v])
@@ -489,6 +500,25 @@ class Canthus:
         self.mbank = (torch.stack(m_list[1:]) - self.m0).flatten(1)
         self.vi = torch.arange(len(self.v), device=A.x.device)
         self.mi = torch.arange(len(self.m), device=A.x.device)
+        if self.paired:
+            support = torch.zeros_like(broad)
+            support[self.m] = self.mw[:, 0]
+            weights = torch.maximum(0.965 * support, broad)
+            self.pm = ((weights > 0.0001) | (support > 0.0)).nonzero().flatten()
+            self.pw = weights[self.pm, None]
+            self.take = torch.searchsorted(self.pm, self.m)
+            x = A.cf[self.pm, 0]
+            self.pside = (x < 4.0).long()
+            self.lateral = _step(((x - 4.0).abs() - 29.0) / 13.0)[:, None]
+            # Each side uses the matching oblique capture, evaluated once on the current actor.
+            self.press_v = torch.empty_like(self.v0)
+            self.press_m = self.m0.new_empty((len(self.pm), 13))
+            for side, sample in enumerate(donors[6:]):
+                e = sample[:383]
+                V, extra, _, _ = net.correct(A.geometry(e, sample[383:]), e)
+                vi, mi = self.vside == side, self.pside == side
+                self.press_v[vi] = V[self.v[vi]]
+                self.press_m[mi] = _packed_extra(extra, self.pm[mi])
 
     def apply(self, V, extra):
         coeff, g, h = _canthus_recipe(self.cmd, aligned=self.aligned)
@@ -496,12 +526,29 @@ class Canthus:
         m = self.m
         target = self.v0 + (coeff @ self.vbank).view(2, -1, 3)[self.vside, self.vi]
         shade_t = self.m0 + (coeff @ self.mbank).view(2, -1, 13)[self.mside, self.mi]
+        if self.paired:
+            # Isolated squeeze recruits the cheek later than a smile.
+            s = _step(self.cmd[0])
+            q = self.cmd[2:4].clamp(0.0, 1.0)
+            t = _step(torch.lerp(q.square(), q, s))
+            target = torch.lerp(target, self.press_v, t[self.vside, None])
+            g = g + t * (0.79 - g)
         dv = target - V[v]
         dv = (dv[self.near] * self.kernel).sum(1) * (g[self.vside, None] * self.roll)
         dv = 0.8 * dv / torch.sqrt(1.0 + dv.square().sum(1, keepdim=True) / 3.8**2)
         V = V.index_add(0, v, dv)
-        d = _packed_extra(extra, m)
+        if self.paired:
+            current = _packed_extra(extra, self.pm)
+            d = current[self.take]
+        else:
+            d = _packed_extra(extra, m)
         blend = d + (shade_t - d) * (h[self.mside, None] * self.mw)
+        if self.paired:
+            m = self.pm
+            base = current.index_copy(0, self.take, blend)
+            pressed = current + (self.press_m - current) * self.pw
+            zone = torch.lerp(self.lateral, torch.ones_like(self.lateral), s)
+            blend = torch.lerp(base, pressed, t[self.pside, None] * zone)
         dp, rot, scale, alpha, color = blend.split((3, 3, 3, 1, 3), 1)
         result = tuple(x.index_copy(0, m, y) for x, y in zip(extra, (dp, rot, scale, alpha[:, 0], color)))
         return V, result
@@ -510,6 +557,30 @@ class Canthus:
 # ---------------------------------------------------------------------------
 # Cranial Forelock Lock & BrowGlint (forelock.py, canthus/glint.py)
 # ---------------------------------------------------------------------------
+
+
+@torch.no_grad()
+def protect_transport(net):
+    """Limit incidental motion before binding brow hooks or caching the live field."""
+    if getattr(net, "_cranial_guard", False):
+        raise ValueError("Cranial guard already installed")
+    A = net.A
+    y = A.cf[:, 1:2]
+    if y.shape != A.foot.shape or y.shape != net.gain.shape or not torch.isfinite(y).all():
+        raise ValueError("Invalid cranial support geometry")
+    # A raised brow can carry a child into the protected y <= -36 mm band.
+    # Allow 2 mm of travel, then restore transport smoothly over 5 mm.
+    mobility = _step((y + 34.0) / 5.0)
+    if A.prior_delta:
+        if A.rid.shape != (len(y),) or A.D.w.ndim != 2 or A.D.w.shape[1] != 1:
+            raise ValueError("Invalid cranial parent map")
+        # A stationary child can still inherit pose deltas from a shared parent.
+        family = torch.ones_like(A.D.w)
+        family.scatter_reduce_(0, A.rid[:, None], mobility, reduce="amin")
+        A.D.w.mul_(family)
+    A.foot.mul_(mobility)
+    net.gain.mul_(mobility)
+    net._cranial_guard = True
 
 
 class LooseLock:

@@ -107,6 +107,7 @@ def replay(
             return u8(net(T(e), T(g), T(w), T(k), size=720, fade=False)[0])
     else:
         checkpoint = ctx.checkpoint
+        assets = ctx.actor_hashes()
         stage = VolumetricStage(
             ctx,
             graph=not eager,
@@ -158,6 +159,8 @@ def replay(
             summarize(rows, a, b) for a, b in [*seq.ranges, (seq.size, count)]
         ],
     }
+    if intermediate is None:
+        summary["assets_sha256"] = assets
     if ref is not None:
         maximum = max(r["reference_max"] for r in rows)
         summary.update(

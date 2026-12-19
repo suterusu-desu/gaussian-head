@@ -67,6 +67,67 @@ def test_private_bundle_round_trip(tmp_path, monkeypatch):
         AssetContext.from_json(path)
 
 
+def test_studio_specializations_and_packaged_camera_identity(tmp_path, monkeypatch):
+    from gaussian_head.volumetric.context import file_sha256
+    from gaussian_head.volumetric.studio import actor_record
+    from gaussian_head.volumetric.witness import match_build
+
+    source = tmp_path / "capture"
+    source.mkdir()
+    group = tmp_path / "groups"
+    group.mkdir()
+    (group / "anchors.npz").write_bytes(b"anchors")
+    monkeypatch.setenv("GAUSSIAN_HEAD_VERTEX_GROUPS", str(group))
+    monkeypatch.setenv("GAUSSIAN_HEAD_GNM_MODEL", str(source / "gnm.npz"))
+    cfg = {}
+    for key in ("actions", "checkpoint", "subject", "stage2", "rest_field", "landmarks"):
+        cfg[key] = key + ".npz"
+        (source / cfg[key]).write_bytes(key.encode())
+    for key in ("gnm", "scene", "ocular", "oral_field", "corner_motion", "joint_effort"):
+        (source / (key + ".npz")).write_bytes(key.encode())
+    paths = SimpleNamespace(training_frames=source / "training.npy", scene_npz=source / "scene.npz",
+                            glr_landmarks_npz=source / "landmarks.npz")
+    file = source / "actor.json"
+    cfg["calibration"] = {"oral_field": "oral_field.npz"}
+    file.write_text(json.dumps(cfg))
+    old = actor_record(file, AssetContext.from_json(file))
+    cfg["calibration"].update(ocular="ocular.npz", corner_motion="corner_motion.npz", joint_effort="joint_effort.npz")
+    file.write_text(json.dumps(cfg))
+    fresh = actor_record(file, AssetContext.from_json(file))
+    assert fresh["actor_sha256"] != old["actor_sha256"]
+    assert fresh["assets_sha256"]["checkpoint"] == old["assets_sha256"]["checkpoint"]
+    for key in cfg["calibration"]:
+        assert fresh["assets_sha256"]["calibration/" + key] == file_sha256(source / (key + ".npz"))
+    relocated = bundle(file, tmp_path / "packed")
+    assert str(tmp_path) not in relocated.read_text()
+    # A second copy must retain the original scene identity.
+    moved = AssetContext.from_json(bundle(relocated, tmp_path / "elsewhere"))
+    match = match_build(moved, paths)
+    assert match["scene"] == file_sha256(paths.scene_npz)
+    assert match["calibration/ocular"] == fresh["assets_sha256"]["calibration/ocular"]
+    raw = json.loads(relocated.read_text())
+    controls = raw["calibration"]
+    controls["effrot"] = controls.pop("joint_effort")
+    relocated.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="Asset roles"):
+        AssetContext.from_json(relocated)
+    controls["joint_effort"] = controls.pop("effrot")
+    controls["ocular"], controls["corner_motion"] = controls["corner_motion"], controls["ocular"]
+    relocated.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="Asset roles"):
+        AssetContext.from_json(relocated)
+    controls["ocular"], controls["corner_motion"] = controls["corner_motion"], controls["ocular"]
+    del raw["asset_roles"]
+    relocated.write_text(json.dumps(raw))
+    assert AssetContext.from_json(relocated).resolve_calibration("joint_effort").is_file()
+    for archive in (source / "subject.npz", paths.scene_npz, paths.glr_landmarks_npz):
+        original = archive.read_bytes()
+        archive.write_bytes(original + b"x")
+        with pytest.raises(ValueError, match="same raw reconstruction"):
+            match_build(moved, paths)
+        archive.write_bytes(original)
+
+
 def test_signed_rgb_motion_and_reference():
     a = np.array([[[255, 0, 255]]], dtype="u1")
     b = 255 - a
@@ -116,7 +177,7 @@ def test_frame_ranges_and_regression_failure(tmp_path, monkeypatch):
     monkeypatch.setattr(
         module.AssetContext,
         "from_json",
-        lambda path: SimpleNamespace(checkpoint=checkpoint),
+        lambda path: SimpleNamespace(checkpoint=checkpoint, actor_hashes=lambda: {"calibration/ocular": "test"}),
     )
     monkeypatch.setattr(module.RegisteredCapture, "from_json", lambda path: capture)
     monkeypatch.setattr(
@@ -144,6 +205,7 @@ def test_frame_ranges_and_regression_failure(tmp_path, monkeypatch):
         )
     assert err.value.code == 2
     report = json.loads((dest / "report.json").read_text())
+    assert report["assets_sha256"] == {"calibration/ocular": "test"}
     assert report["differing_frames"] == 4 and report["reference_max"] == 32
     assert [s["transitions"] for s in report["segments"]] == [1, 1, 0, 0]
     assert [s["delta_mae"] for s in report["segments"]] == [0.0, 0.0, None, None]

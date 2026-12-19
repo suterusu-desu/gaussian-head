@@ -38,7 +38,8 @@ from ..fit import (
     gnm_eye_rot_to_cap_gaze_deg,
     _export_openxr_linear_adapter,
 )
-from .prediction import segments
+from .prediction import fit_inputs, segments
+from .precision import anatomical_precision, build_landmark_weights, check_glr
 
 
 def alignment(model, subject, field):
@@ -120,53 +121,6 @@ def make_calibrated_forward(
     return _forward
 
 
-def build_landmark_weights(
-    glr_xy: np.ndarray, glr_sig: np.ndarray, lm_idx: np.ndarray, gnm_np: gnm_numpy.GNM, res: int = 720
-) -> np.ndarray:
-    """Precision-weighted 729-pt GLR-v4 weights emphasizing apertures, brows, teeth, tongue, & gaze."""
-    # Downweight outer ear/parotid contour slightly so static scan contour differences never pull cheeks
-    G = {name: np.asarray(gnm_np.vertex_group_mask(name), dtype=bool) for name in gnm_np.vertex_group_names}
-    part_w = np.full(len(lm_idx), 0.35, dtype=np.float32)
-    for grp, mult in (
-        ("eyelid_shrinkwrap", 3.5),
-        ("eye_sockets", 2.5),
-        ("eye_interiors", 3.5),
-        ("upper_lip", 2.5),
-        ("lower_lip", 2.5),
-        ("upper_teeth_and_gums", 3.0),
-        ("lower_teeth_and_gums", 3.0),
-        ("tongue", 2.5),
-        ("left_eyebrow", 1.8),
-        ("right_eyebrow", 1.8),
-        ("nose_region", 1.0),
-        ("left_cheek_region", 0.6),
-        ("right_cheek_region", 0.6),
-        ("ears", 0.0),
-        ("left_parotid_region", 0.0),
-        ("right_parotid_region", 0.0),
-    ):
-        if grp in G:
-            m = G[grp][lm_idx]
-            if mult == 0.0:
-                part_w[m] = 0.0
-            else:
-                part_w[m] = np.maximum(part_w[m], mult)
-
-    sig = np.clip(np.asarray(glr_sig, dtype=np.float32), 1.0, 20.0)
-    w = (0.5 / (sig * sig)) * part_w
-    # Zero out-of-frame or high-uncertainty landmarks
-    in_frame = (
-        np.isfinite(glr_xy[..., 0])
-        & np.isfinite(glr_xy[..., 1])
-        & (glr_xy[..., 0] >= 0.0)
-        & (glr_xy[..., 0] < res)
-        & (glr_xy[..., 1] >= 0.0)
-        & (glr_xy[..., 1] < res)
-        & (sig < 8.5)
-    )
-    return np.where(in_frame, w, 0.0).astype(np.float32)
-
-
 def eval_lm_reproj(fwd_fn, params, coll) -> float:
     out = fwd_fn(params, coll)
     p2d = np.asarray(out.landmarks_2d)
@@ -198,6 +152,7 @@ def save(path, **values):
 
 
 def run(root, field, groups):
+    fit_inputs(root, field, groups, create=True)
     t0 = time.perf_counter()
     tracks = root / "tracks"
     version = gnm_specs.GNMMajorVersion.V4
@@ -212,23 +167,17 @@ def run(root, field, groups):
     al = np.load(root / "aligned.npz")
     scene = np.load(root / "scene.npz")
     glr = np.load(root / "glr729_landmarks.npz")
+    check_glr(glr)
     lm = glr["landmark_indices"].astype(np.int32)
     corr = corr_mod.LandmarkCorrespondences.create(indices=lm)
     K = scene["K"][0].astype("f")
     losses = face_losses.build_face_loss(gnm_np=m)
-    if groups is None:
-        raise ValueError("Supply --vertex-groups-dir from the GNM prediction package")
-    lid = np.load(groups / "eyelid_keepabove.npz")["eyelid_keepabove"][lm] > 0.5
-    brow = np.logical_or.reduce(
-        [
-            m.vertex_group_mask(name)[lm]
-            for name in ("left_brow_region", "middle_brow_region", "right_brow_region")
-        ]
-    )
-    if lid.sum() != 76:
-        raise ValueError("Landmark indices do not match the GNM v4 eyelid group")
+    masks = {key: m.vertex_group_mask(key) for key in m.vertex_group_names}
+    with np.load(groups / "eyelid_keepabove.npz") as extra:
+        masks["eyelid_keepabove"] = extra["eyelid_keepabove"]
+    part = anatomical_precision(lm, masks)
     if not all((tracks / f"stereo{k}.npz").is_file() for k in range(1, 5)):
-        held(root, tracks, glr, lm, corr, m, j, identity, scale, R, t, losses, forward, conv)
+        held(root, tracks, glr, part, corr, m, j, identity, scale, R, t, losses, forward, conv)
     for take, a, b in segments():
         path = tracks / f"temporal{take}.npz"
         if path.exists():
@@ -241,11 +190,7 @@ def run(root, field, groups):
         e1 = np.stack([np.interp(np.arange(n), keyframes, col) for col in estimates.T], axis=1).astype("f")
         print("GMR", take, len(keyframes), round(time.perf_counter() - t0, 1), flush=True)
         pts = xy[None, :, None]
-        wt = build_landmark_weights(pts, glr["dyn_sig"][a:b][None, :, None], lm, m)
-        # Eye socket and shrinkwrap masks contain none of GLR's 729 samples.
-        # Preserve precision and in-frame gating, increase local weight at the actual tracked margins.
-        wt[..., lid] *= 6.0
-        wt[..., brow] *= 2.5
+        wt = build_landmark_weights(pts, glr["dyn_sig"][a:b][None, :, None], part)
         coll = col_mod.Collection.create(
             landmarks=lm_mod.Landmarks.create(points=pts, correspondences=corr, weights=wt)
         )
@@ -318,7 +263,7 @@ def run(root, field, groups):
 
 
 def held(
-    root, tracks, glr, lm_idx, corr, gnm_np, gnm_jnp, id_c, scale_mm, R_orth, t_cap, all_losses, fwd_fn, conv
+    root, tracks, glr, part, corr, gnm_np, gnm_jnp, id_c, scale_mm, R_orth, t_cap, all_losses, fwd_fn, conv
 ):
     # Three independent holds share expression across views. Gaze has one pose per frame.
     for k, label in ((1, "Blink"), (2, "Grin"), (3, "AA")):
@@ -335,7 +280,7 @@ def held(
 
         pts = glr[f"stereo{k}_xy"][v_ids][None, None]  # (1, 1, U, 729, 2)
         sigs = glr[f"stereo{k}_sig"][v_ids][None, None]
-        wts = build_landmark_weights(pts, sigs, lm_idx, gnm_np, res=720)
+        wts = build_landmark_weights(pts, sigs, part, padded=(root / f"native{k}.npy").is_file())
         W_gnm = cap_cam_to_gnm_w2c(fk["W"][v_ids], scale_mm, R_orth, t_cap)[None, None]  # (1, 1, U, 4, 4)
         K_rep = np.broadcast_to(fk["K"].astype(np.float32), (1, 1, U, 3, 3)).copy()
 
@@ -427,7 +372,7 @@ def held(
     F4 = len(v4_ids)
     pts4 = glr["stereo4_xy"][v4_ids][None, :, None]  # (1, F4, 1, 729, 2)
     sigs4 = glr["stereo4_sig"][v4_ids][None, :, None]
-    wts4 = build_landmark_weights(pts4, sigs4, lm_idx, gnm_np, res=720)
+    wts4 = build_landmark_weights(pts4, sigs4, part, padded=(root / "native4.npy").is_file())
     W4_gnm = cap_cam_to_gnm_w2c(f4["W"][v4_ids], scale_mm, R_orth, t_cap)[None, :, None]
     K4_rep = np.broadcast_to(f4["K"].astype(np.float32), (1, F4, 1, 3, 3)).copy()
     e4_seed = f4["u"][v4_ids, :383].astype(np.float32)

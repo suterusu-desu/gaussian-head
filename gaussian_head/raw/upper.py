@@ -23,6 +23,53 @@ def _rows(seq, take, start, stop):
     return sample
 
 
+def measured_follow(seq, e, g):
+    """Fit the six gaze-follow endpoints in their actual control coordinates.
+
+    The fifth performance contains the lateral targets. The last calibration
+    take supplies the verticals and may contain diagonals. A hierarchical
+    residual expresses each down-diagonal as down plus a lateral correction,
+    so absent directions cannot silently borrow an unrelated time range.
+    """
+    rows = []
+    for k in (5, 9):
+        ids = seq.training(k)
+        if np.any(seq.check[ids]):
+            raise ValueError("Excluded views reached gaze calibration")
+        open_eyes = ~seq.observed["eye_closed"][ids].any(axis=1)
+        if k == 5:
+            open_eyes &= np.abs(g[ids, 0]) > 20
+        rows.extend(ids[open_eyes])
+    rows = np.asarray(rows, dtype=int)
+    angle = np.asarray(g[rows], dtype=float)
+    targets = np.asarray(e[rows, :200], dtype=float)
+    if not (np.isfinite(angle).all() and np.isfinite(targets).all()):
+        raise ValueError("Invalid gaze calibration poses")
+    gx, gy = angle.T
+    up, down = _ease(-gy / 29.0), _ease(gy / 24.0)
+    left, right = _ease(-gx / 40.0), _ease(gx / 35.0)
+    if any(np.sum(x > 0.18) < 2 for x in (up, down, left, right)):
+        raise ValueError("Not enough open-eye evidence for vertical and lateral gaze")
+    # Match the live interpolant. Express the diagonal knots as
+    # down + side + interaction, with stronger regularization of interaction.
+    lateral = 1.0 - 0.68 * up
+    design = np.stack([up, down, left * lateral, right * lateral, left * down, right * down], axis=1)
+    # Repeated holds must not dominate single passing directions.
+    _, bins, counts = np.unique(np.rint(angle / 8.0).astype(int), axis=0, return_inverse=True, return_counts=True)
+    weights = 1.0 / np.sqrt(counts[bins])
+    prior = np.diag([0.09, 0.09, 0.09, 0.09, 0.75, 0.75])
+    robust = weights
+    for _ in range(5):
+        gram = design.T * robust
+        model = np.linalg.solve(gram @ design + prior, gram @ targets)
+        residual = np.linalg.norm(design @ model - targets, axis=1)
+        robust = weights / np.sqrt(1 + (residual / max(1.0, np.median(residual))) ** 2)
+    model[4:] += model[1] + model[2:4]
+    result = np.zeros((6, 383), dtype=np.float32)
+    result[:, :200] = np.clip(model, -3.49, 3.49)
+    return result
+
+
 def witnesses(cap):
     """Use take-relative offsets so losing one stereo view cannot shift a later study."""
     seq = cap.sequence
@@ -41,17 +88,22 @@ def witnesses(cap):
             donor(2, 66, 74),
             donor(3, 177, 189),
             0.76 * donor(2, 178, 185) + 0.24 * donor(4, 190, 195),
+            donor(4, 95, 110),
+            donor(3, 108, 125),
         )
     )
-    gaze = []
-    for k, start, stop in [(9, 10, 20), (9, 23, 29), (5, 90, 99), (5, 116, 128), (9, 29, 33), (9, 34, 42)]:
-        idx = _rows(seq, k, start, stop)
-        good = idx[~seq.observed["eye_closed"][idx].any(axis=1)]
-        if len(good) < 2:
-            raise ValueError(f"Insufficient open eye evidence in take {k} at {start}..{stop}")
-        gaze.append(cap.e[good].mean(0))
-    gaze = np.stack(gaze)
-    gaze[:, 200:] = 0
+    if getattr(seq, "fits", None) and seq.fits[4].get("measured_holds", False):
+        gaze = measured_follow(seq, cap.e, cap.g)
+    else:
+        gaze = []
+        for k, start, stop in [(9, 10, 20), (9, 23, 29), (5, 90, 99), (5, 116, 128), (9, 29, 33), (9, 34, 42)]:
+            idx = _rows(seq, k, start, stop)
+            good = idx[~seq.observed["eye_closed"][idx].any(axis=1)]
+            if len(good) < 2:
+                raise ValueError(f"Insufficient open eye evidence in take {k} at {start}..{stop}")
+            gaze.append(cap.e[good].mean(0))
+        gaze = np.stack(gaze)
+        gaze[:, 200:] = 0
     codes = cap.e[~seq.check, :200].astype("d").reshape(-1, 2, 100)
     metric = []
     for x in codes.transpose(1, 0, 2):

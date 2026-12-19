@@ -214,7 +214,8 @@ def make_field(rig,cloud,W,K,frames,captures, *, shell=None):
     merged={k:np.concatenate([initial[k],tissue[k]]) for k in initial}
     merged['rest']=V
     return separate_hair_ears_and_resample_skin(
-        merged,F,G,_boundary(F,G['eye_sockets']),_boundary(F,G['mouth_sock']),W,K,frames)
+        merged,F,G,_boundary(F,G['eye_sockets']),_boundary(F,G['mouth_sock']),W,K,frames,
+        neck_weights=rig.W_lbs_np[0])
 
 
 def run_attach(ctx,scene,neutral,out,captures=None):

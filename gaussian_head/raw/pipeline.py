@@ -14,11 +14,14 @@ import subprocess
 import sys
 import time
 
+from .precision import check_glr_file
+
 PRIOR = ("gnm_model", "landmarks", "mesh_tflite", "vertex_groups_dir")
 VIDEO = ("horizontal", "vertical", "dynamic_raw", "held_raw")
-OPTIONAL = ("gsplat_cuda_dir", "asset_root")
+OPTIONAL = ("gsplat_cuda_dir", "asset_root", "measure_gaze_holds", "normalize_head_frame")
 RAW = "gaussian_head.raw."
 TRAIN = "gaussian_head.volumetric.train"
+APPEARANCE_PASSES = ("articulate", "dental", "lens", "light", "surface", "strain", "jaw", "cervical")
 
 
 def _write(path, data):
@@ -46,6 +49,11 @@ def input_files(config):
     out = {k: resolve(values[k], k.endswith("_dir")) for k in (*PRIOR, *VIDEO[:2])}
     if values.get("gsplat_cuda_dir"):
         out["gsplat_cuda_dir"] = resolve(values["gsplat_cuda_dir"], True)
+    for option in ("measure_gaze_holds", "normalize_head_frame"):
+        if option in values:
+            if type(values[option]) is not bool:
+                raise ValueError(f"{option} must be true or false")
+            out[option] = values[option]
     for k, n in (("dynamic_raw", 5), ("held_raw", 4)):
         if not isinstance(values[k], list) or len(values[k]) != n:
             raise ValueError(f"Expected {n} {k} clips")
@@ -74,12 +82,16 @@ def provenance(data):
     return {p: sha(p) for p in files}
 
 
+def raw_description(data):
+    return dict(data, scene_npz="capture/scene.npz", subject="capture/subject.npz")
+
+
 def initialize(root, data):
     if root.exists() and any(root.iterdir()):
         raise FileExistsError(f"Choose a new output directory for reconstruction: {root}")
     root.mkdir(parents=True, exist_ok=True)
     _write(root / "inputs.json", dict(source=data, sha256=provenance(data)))
-    raw = dict(data, scene_npz="capture/scene.npz", subject="capture/subject.npz")
+    raw = raw_description(data)
     _write(root / "raw.json", raw)
     actor = {k: data[k] for k in ("gnm_model", "vertex_groups_dir", "gsplat_cuda_dir") if k in data}
     actor.update(
@@ -97,6 +109,7 @@ def steps(d):
     g = d["gnm_model"]
     groups = d["vertex_groups_dir"]
     scene = "capture/scene.npz"
+    normalize = d.get("normalize_head_frame", False)
     orbit = "capture/neutral.npy"
     base = ["actor.json", scene, orbit]
     tr = ["actor.json", "registered.json"]
@@ -110,7 +123,8 @@ def steps(d):
             RAW + "subject",
             g,
             d["landmarks"],
-            scene,
+            "cameras/scene.npz" if normalize else scene,
+            *(["--normalize-head-frame"] if normalize else []),
             "--frames",
             orbit,
             "--mesh-model",
@@ -119,7 +133,7 @@ def steps(d):
             "capture",
         ],
         "solve": [RAW + "tracking", "raw.json", "--out", "capture", "--only", "solve", "--workers", "6"],
-        "landmarks": [RAW + "observations", "capture", "--workers", "4", "--threads", "3"],
+        "landmarks": [RAW + "observations", "capture", "--workers", "1", "--threads", "8"],
         "timing": [RAW + "measure", "capture", "--only", "timing", "--workers", "5"],
         "observations": [
             RAW + "measure",
@@ -133,15 +147,19 @@ def steps(d):
         ],
         "cloud": [RAW + "field", "cloud", *base, "--matte", "capture/training.npy", "--out", "field"],
         "attach": [RAW + "field", "attach", *base, "--out", "field", "--captures", "capture"],
-        "parent": [RAW + "field", "parent", "actor.json", "capture", "--out", "field"],
         "prediction": [RAW + "prediction", "capture", "field/field.npz", "--vertex-groups-dir", groups],
+        "contact": [RAW + "closure", "actor.json", "capture"],
+        "parent": [
+            RAW + "field", "parent", "actor.json", "capture", "--out", "field",
+            "--predicted", "--measured-closure", "--volume",
+        ],
         "tables": [RAW + "registration", "capture", "--source", "aligned", "--output", "aligned.json"],
-        "rest": [TRAIN, "rest", "actor.json", "aligned.json", "--out", "rest"],
+        "rest": [TRAIN, "rest", "actor.json", "aligned.json", "--out", "rest", "--angular-epochs", "4"],
         "motion": [
             RAW + "registration",
             "capture",
             "--source",
-            "predicted",
+            "contact",
             "--output",
             "predicted.json",
             "--residual",
@@ -196,7 +214,20 @@ def steps(d):
     }
 
 
-def run(config, root, *, gnm_python=None, start=None, through=None):
+def appearance_command(full, name):
+    """Use the ordinary appearance CLI at one of its checkpoint boundaries."""
+    if name not in APPEARANCE_PASSES:
+        raise ValueError("Unknown appearance pass")
+    index = APPEARANCE_PASSES.index(name)
+    command = full[:full.index("--out")]
+    if index:
+        previous = APPEARANCE_PASSES[index - 1]
+        command = [full[0], f"finish-{previous}/actor.json", full[2]]
+    output = "finish" if name == APPEARANCE_PASSES[-1] else f"finish-{name}"
+    return [*command, "--out", output, "--start", name, "--through", name]
+
+
+def run(config, root, *, gnm_python=None, start=None, through=None, parent_pass=None, appearance_pass=None):
     d = input_files(config)
     plan = steps(d)
     names = list(plan)
@@ -204,6 +235,14 @@ def run(config, root, *, gnm_python=None, start=None, through=None):
     end = names.index(through) + 1 if through else len(plan)
     if first >= end:
         raise ValueError("Reversed reconstruction stages")
+    if parent_pass is not None:
+        if parent_pass not in ("binding", "expression") or start != "parent" or through != "parent":
+            raise ValueError("Use binding or expression with --start parent --through parent")
+        plan["parent"].append("--binding-only" if parent_pass == "binding" else "--resume")
+    if appearance_pass is not None:
+        if start != "appearance" or through != "appearance":
+            raise ValueError("Use --appearance-pass with --start appearance --through appearance")
+        plan["appearance"] = appearance_command(plan["appearance"], appearance_pass)
     root = Path(root).resolve()
     if first == 0:
         initialize(root, d)
@@ -211,6 +250,10 @@ def run(config, root, *, gnm_python=None, start=None, through=None):
         receipt = json.loads((root / "inputs.json").read_text(encoding="utf-8"))
         if receipt["source"] != d or receipt["sha256"] != provenance(d):
             raise ValueError("Inputs changed since the original reconstruction")
+        if json.loads((root / "raw.json").read_text(encoding="utf-8")) != raw_description(d):
+            raise ValueError("Raw manifest changed since the original reconstruction")
+        if first > names.index("landmarks"):
+            check_glr_file(root / "capture/glr729_landmarks.npz")
     for name in names[first:end]:
         args = plan[name]
         predict = name in ("landmarks", "prediction")
@@ -230,7 +273,7 @@ def run(config, root, *, gnm_python=None, start=None, through=None):
         with (root / "history.jsonl").open("a", encoding="utf-8") as log:
             print(json.dumps(record), file=log)
         process.check_returncode()
-        if name == "cameras":
+        if name == "cameras" and not d.get("normalize_head_frame"):
             for ext in ("npz", "json"):
                 (root / f"cameras/scene.{ext}").replace(root / f"capture/scene.{ext}")
         print("complete", name, round(record["seconds"], 1), flush=True)

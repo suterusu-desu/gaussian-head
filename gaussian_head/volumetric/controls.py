@@ -6,6 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .corner_motion import add_companion, corner_command, validate_corners
+
 CHANNELS = (
     "jaw", "smile", "pucker", "blink_l", "blink_r", "squint_l", "squint_r",
     "brow_l", "brow_r", "wide_l", "wide_r", "nose", "snarl", "gaze_x", "gaze_y",
@@ -137,8 +139,11 @@ def _squint_combine(D: dict, sl: slice, z: np.ndarray, sq: float, close: float) 
         return z
     partial = D["squint_partial"][sl]
     contact = D["squint_contact"][sl]
-    high = _ease_f((sq - 0.70) / 0.30)
-    effort = partial + high * (contact - partial)
+    if "squint_open" in D:
+        # A squeeze raises the lower rim. Only a blink asks for contact.
+        effort = lerp(partial, D["squint_open"][sl], sq)
+    else:
+        effort = lerp(partial, contact, _ease_f((sq - 0.70) / 0.30))
     return z + sq * ((1.0 - close) * (effort - D["squint"][sl]) + close * (contact - D["squeeze"][sl]))
 
 
@@ -267,9 +272,19 @@ class VolumetricController:
         self.zero = np.zeros(383, "f")
         if self.xr.shape != (68, 383):
             raise ValueError("Expected 68-channel mapping")
+        for key in ("squint_open", "smile_pressure"):
+            if key in self.d:
+                v = self.d[key]
+                if v.shape != (200,) or v.dtype.kind != "f" or not np.isfinite(v).all():
+                    raise ValueError(f"Expected 200 finite coefficients for {key}")
+        validate_corners(self.d)
         self.both = self.xr[:-1] + self.xr[1:]
 
     def __call__(self, values=None, **motions):
+        return self._solve(values, motions)[:2]
+
+    def _solve(self, values, motions, other_gaze=None, *, isolate=False):
+        """Solve the body once. A blinking oral driver needs a second, open lid margin only."""
         q = {k: 0.0 for k in CHANNELS}
         vals = {} if values is None else dict(values)
         vals.update(motions)
@@ -296,6 +311,7 @@ class VolumetricController:
         O = self.xr
         pos = lambda t: max(t, 0.0)
         j = max(q["jaw"], 0.51 * q["tongue"])
+        depression, companion = corner_command(D, self.both[30], q, j)
         if bool(D.get("signed_effort", False)):
             q["smile"] = _signed_smile(j, q["smile"])
         s = q["smile"]
@@ -303,7 +319,7 @@ class VolumetricController:
         a = curve(j, [0.0, 0.42, 1.0], [self.zero, D["jaw_mid"], D["jaw_full"]])
         b = curve(j, D.get("smile_axis", [0.0, 0.56, 0.79, 1.0]), [D["closed"], D["teeth"], D["grin"], D["laugh"]])
         e = lerp(a, b, pos(s))
-        e = e + pos(-s) * self.both[30] * (1.0 - 0.45 * j)
+        e = e + pos(-s) * depression * (1.0 - 0.45 * j)
         if "jaw_surface" in D:
             e = _coupling_apply(D, e, j, s)
         if "jaw_companion" in D:
@@ -314,46 +330,76 @@ class VolumetricController:
             e = lerp(e, lerp(D["kiss"], D["oh"], j**1.25), p)
         e = lerp(e, D["clench"], q["grit"])
         e = lerp(e, D["curl"], q["snarl"])
-        gx, gy = q["gaze_x"], q["gaze_y"]
-        follow = (pos(gx) / 37) * D["right"] + (pos(-gx) / 42) * D["left"] + (pos(gy) / 25) * D["low"] + (pos(-gy) / 30) * D["high"]
-        if "gaze_follow" in D:
-            follow = _gaze_follow_apply(D["gaze_follow"], gx, gy)
+        gaze = q["gaze_x"], q["gaze_y"]
+        probe = np.empty_like(e[:200]) if isolate and (q["blink_l"] or q["blink_r"]) else None
         for i, side in enumerate(("_l", "_r")):
+            if not i or other_gaze is not None:
+                gx, gy = gaze if not i else other_gaze
+                # The original separate right-eye OpenXR solve receives jaw but no tongue.
+                aperture = j if not i else q["jaw"]
+                if "gaze_follow" in D:
+                    follow = _gaze_follow_apply(D["gaze_follow"], gx, gy)
+                else:
+                    follow = ((pos(gx) / 37) * D["right"] + (pos(-gx) / 42) * D["left"]
+                              + (pos(gy) / 25) * D["low"] + (pos(-gy) / 30) * D["high"])
+                smile = D["smile_eye"][:200] * pos(s) * (1.0 - 0.33 * aperture)
+                if "smile_pressure" in D and s > 0.0:
+                    strength = _ease_f(s) * (0.64 + 0.36 * aperture)
+                    smile = lerp(smile, D["smile_pressure"] * s, strength)
             sl = slice(100 * i, 100 * i + 100)
             bl = q["blink" + side]
             sq = q["squint" + side]
             w = q["wide" + side]
             h = q["brow" + side]
-            z = D["smile_eye"][sl] * pos(s) * (1.0 - 0.33 * j) * (1.0 - p) + follow[sl]
+            z = smile[sl] * (1.0 - p) + follow[sl]
             z = lerp(z, D["wrath"][sl], q["snarl"])
             z = lerp(z, D["squint"][sl], sq)
             z = z + D["wide"][sl] * w * (1.0 - sq)
             end = lerp(D["blink"][sl], D["squeeze"][sl], sq)
-            close = curve(bl, [0.0, 0.50, 0.78, 1.0], D["blink_axis"]) if "blink_axis" in D else 1.0 - (1.0 - bl) ** 1.55
-            z = lerp(z, end, close)
-            if "blink_arc" in D:
-                z = z + (1.0 - sq) * (1.0 - abs(h)) * curve(bl, (0.0, 0.54, 0.78, 1.0), D["blink_arc"][:, sl])
-            if "blink_follow" in D:
-                z = _blink_follow_combine(D, sl, z, gx, gy, bl, sq, h)
-            if "squint_contact" in D:
-                z = _squint_combine(D, sl, z, sq, close)
-            if "blink_contact" in D:
-                z = _blink_contact_combine(D, sl, z, bl, sq, h, w, gx, gy, q)
-            raise_brow = D["up"][sl]
+            before = z
             if "up_closed" in D:
-                open_brow = lerp(raise_brow, D["up_squint"][sl], sq)
+                open_brow = lerp(D["up"][sl], D["up_squint"][sl], sq)
                 if "squint_contact" in D:
                     open_brow = open_brow + sq * _ease_f((sq - 0.70) / 0.30) * (D["up_squeeze"][sl] - D["up_squint"][sl])
                 closed_brow = lerp(D["up_closed"][sl], D["up_squeeze"][sl], sq)
-                raise_brow = lerp(open_brow, closed_brow, close)
-            e[sl] = z + pos(h) * raise_brow + pos(-h) * D["down"][sl]
-        e = e + q["nose"] * self.both[55] + q["puff"] * self.both[2] + q["suck"] * self.both[6]
-        e = e + q["lips"] * O[50] + q["tongue"] * O[63] + q["press"] * self.both[38] + q["funnel"] * (self.both[34] + self.both[36])
-        if "lateral_axes" in D:
-            e = _lateral_shift(self.bound(e), D["lateral_axes"], q["jaw_x"], q["mouth_x"], q["pucker"])
-        else:
-            e = e + pos(q["mouth_x"]) * O[53] + pos(-q["mouth_x"]) * O[54] + pos(q["jaw_x"]) * O[25] + pos(-q["jaw_x"]) * O[26]
-        shape = self.bound(e)
+
+            def margin(amount):
+                close = curve(amount, [0.0, 0.50, 0.78, 1.0], D["blink_axis"]) if "blink_axis" in D else 1.0 - (1.0 - amount) ** 1.55
+                posn = lerp(before, end, close)
+                if "blink_arc" in D:
+                    posn = posn + (1.0 - sq) * (1.0 - abs(h)) * curve(amount, (0.0, 0.54, 0.78, 1.0), D["blink_arc"][:, sl])
+                if "blink_follow" in D:
+                    posn = _blink_follow_combine(D, sl, posn, gx, gy, amount, sq, h)
+                if "squint_contact" in D:
+                    posn = _squint_combine(D, sl, posn, sq, close)
+                if "blink_contact" in D:
+                    posn = _blink_contact_combine(D, sl, posn, amount, sq, h, w, gx, gy, q)
+                lift = lerp(open_brow, closed_brow, close) if "up_closed" in D else D["up"][sl]
+                return posn + pos(h) * lift + pos(-h) * D["down"][sl]
+
+            e[sl] = margin(bl)
+            if probe is not None:
+                probe[sl] = margin(0.0) if bl else e[sl]
+
+        def additions(pose):
+            count = len(pose)
+            both, xr = self.both[:, :count], O[:, :count]
+            pose = pose + q["nose"] * both[55] + q["puff"] * both[2] + q["suck"] * both[6]
+            tongue = q["tongue"] * xr[63]
+            if other_gaze is not None:
+                tongue[100:200] = 0.0
+            pose = pose + q["lips"] * xr[50] + tongue + q["press"] * both[38] + q["funnel"] * (both[34] + both[36])
+            if "lateral_axes" in D:
+                # Calibrated lateral steering acts only on 200:382.
+                if count > 200:
+                    pose = _lateral_shift(self.bound(pose), D["lateral_axes"], q["jaw_x"], q["mouth_x"], q["pucker"])
+            else:
+                pose = pose + pos(q["mouth_x"]) * xr[53] + pos(-q["mouth_x"]) * xr[54] + pos(q["jaw_x"]) * xr[25] + pos(-q["jaw_x"]) * xr[26]
+            return add_companion(self.bound(pose), companion)
+
+        shape = additions(e)
+        if probe is not None:
+            probe = additions(probe)
         if self.muscles:
             effort = np.zeros(200, "f")
             for i, side in enumerate(("_l", "_r")):
@@ -373,7 +419,7 @@ class VolumetricController:
                         shape = np.concatenate([shape, quiet_brow_command(q)])
                         if "lip_pressure" in D:
                             shape = np.concatenate([shape, lip_pressure_command(q)])
-        return shape, np.asarray([gx, gy], dtype="f")
+        return shape, np.asarray(gaze if other_gaze is None else (gaze, other_gaze), dtype="f"), probe
 
     def bound(self, e: np.ndarray) -> np.ndarray:
         if not np.isfinite(e).all():
@@ -383,6 +429,9 @@ class VolumetricController:
         return out
 
     def openxr(self, weights, gaze=None):
+        return self._openxr(weights, gaze)[:2]
+
+    def _openxr(self, weights, gaze=None, *, isolate=False):
         if isinstance(weights, dict):
             v = np.zeros(68, "f")
             for key, t in weights.items():
@@ -421,34 +470,10 @@ class VolumetricController:
                 actor["brow" + side] = float(b)
                 w[22 + i] -= b
                 w[57 + i] -= b
-        e, g = self(
-            jaw=jaw,
-            smile=smile,
-            pucker=pucker,
-            blink_l=left,
-            blink_r=right,
-            **actor,
-            squint_l=sq[0],
-            squint_r=sq[1],
-            gaze_x=g[0],
-            gaze_y=g[1],
-            tongue=consume(63),
-        )
-        if not np.allclose(gl, gr, atol=1.0e-6):
-            er, gre = self(
-                jaw=jaw,
-                smile=smile,
-                pucker=pucker,
-                blink_l=left,
-                blink_r=right,
-                **actor,
-                squint_l=sq[0],
-                squint_r=sq[1],
-                gaze_x=gr[0],
-                gaze_y=gr[1],
-            )
-            e[100:200] = er[100:200]
-            g = np.stack((g, gre))
+        actor.update(jaw=jaw, smile=smile, pucker=pucker, blink_l=left, blink_r=right,
+                     squint_l=sq[0], squint_r=sq[1], gaze_x=g[0], gaze_y=g[1], tongue=consume(63))
+        separate = None if np.allclose(gl, gr, atol=1.0e-6) else gr
+        e, g, probe = self._solve(actor, {}, separate, isolate=isolate)
         residual = w @ self.xr
         pose = self.bound(e[:383] + residual)
         if self.muscles:
@@ -466,4 +491,6 @@ class VolumetricController:
                     pose = np.concatenate([pose, e[591:593], share])
                     if "lip_pressure" in self.d:
                         pose = np.concatenate([pose, e[595:596]])
-        return pose, g
+        if probe is not None:
+            probe = np.clip(probe + residual[:200], -3.5, 3.5)
+        return pose, g, probe

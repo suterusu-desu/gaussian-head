@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from .scores import Score, alma, closure, play, rotate, sustained
+from .scores import Score, alma, closure, laugh_effort, play, rotate, sustained
 
 
 def base() -> dict[str, float]:
@@ -48,12 +49,12 @@ class Track:
         return q
 
 
-def independent() -> list[Track]:
+def independent(*, effort: bool = False) -> list[Track]:
     def track(title, score, **kw):
         return Track(title, len(score.seq), score.fps, score=score, **kw)
 
     study = alma(reversal="balanced")
-    return [
+    menu = [
         track("Control study", play()),
         track("Turntable", rotate(), zoom=1.0),
         track("ALMA study  ·  Moving", study, hold_view=True),
@@ -61,6 +62,9 @@ def independent() -> list[Track]:
         track("Jaw held open", sustained(), hold_view=True),
         track("Blink sweep", closure(), hold_view=True, blink=True),
     ]
+    if effort:
+        menu.append(track("Laugh effort", laugh_effort(), hold_view=True, zoom=0.74))
+    return menu
 
 
 def _array(data, key: str, shape: tuple[int, ...]):
@@ -107,6 +111,8 @@ class Captures:
             raise ValueError("Invalid capture frame rate")
         self.tracks: list[Track] = []
         self.held: list[tuple[np.ndarray, np.ndarray]] = []
+        self.held_frames: list[np.ndarray | None] = []
+        self.orbit_sources: list[tuple[str, int]] = []
         takes = data.get("takes", [])
         end = 0
         if takes:
@@ -142,6 +148,13 @@ class Captures:
             if type(start) is not int or start < end or count < 1 or start + count > len(self.images):
                 raise ValueError("Neutral orbit is out of range or overlaps a captured take")
             self.tracks.append(Track("Neutral orbit", count, fps, start, neutral=True))
+            with np.load(path("scene_npz"), allow_pickle=False) as scene:
+                if "names" in scene and scene["names"].shape == (count,):
+                    names = [re.fullmatch(r"(v?)([0-9]{4})\.bmp", str(x)) for x in scene["names"]]
+                    if all(names):
+                        self.orbit_sources = [
+                            ("vertical" if m[1] else "horizontal", int(m[2])) for m in names
+                        ]
         # The driver appends registered stereo rows after the dynamic takes.
         # These are sampled views, with their own source indices and no clock.
         for group, filename in enumerate(data.get("held_mattes", [])):
@@ -150,6 +163,7 @@ class Captures:
             matte = np.load(root / Path(filename).expanduser(), mmap_mode="r", allow_pickle=False)
             with np.load(path("measure_dir") / f"held{group + 1}.npz", allow_pickle=False) as f:
                 selected = f["index"]
+                video = f["frame"] if "frame" in f else None
             if (
                 matte.shape[1:] != self.images.shape[1:]
                 or matte.dtype != np.uint8
@@ -163,6 +177,11 @@ class Captures:
             ):
                 raise ValueError(f"Invalid stereo registration for group {group + 1}")
             self.held.append((matte, selected))
+            if video is not None and (
+                video.shape != selected.shape or video.dtype.kind not in "iu" or video.min() < 0
+            ):
+                raise ValueError("Invalid stereo video frame numbers")
+            self.held_frames.append(video)
             self.tracks.append(Track(f"Stereo views  ·  {group + 1}", len(selected), fps, end, stereo=group))
             end += len(selected)
         if self.held and end != len(self.e):
@@ -174,6 +193,17 @@ class Captures:
         if track.stereo is not None:
             return int(self.held[track.stereo][1][i])
         return track.start + i
+
+    def source_video(self, track: Track, i: int) -> tuple[str, int] | None:
+        """Map a registered preview to the original shot, never to an array offset."""
+        if not track.tracked or not 0 <= i < track.count:
+            raise ValueError("Invalid capture track or frame")
+        if track.neutral:
+            return self.orbit_sources[i] if self.orbit_sources else None
+        if track.stereo is not None:
+            video = self.held_frames[track.stereo]
+            return (f"held-{track.stereo + 1}", int(video[i])) if video is not None else None
+        return track.title, i
 
     def source(self, track: Track, i: int) -> np.ndarray:
         frames = self.images if track.stereo is None else self.held[track.stereo][0]

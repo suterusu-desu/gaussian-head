@@ -165,7 +165,7 @@ def build_glr729_part_multipliers(
     - `upper_teeth_and_gums` / `lower_teeth_and_gums` (22 dental landmarks)
     - `upper_lip` / `lower_lip` (72 lip landmarks)
     - `tongue` (66 tongue landmarks)
-    - `left_brow_region` / `middle_brow_region` / `right_brow_region` (35 brow landmarks)
+    - `left_brow_region` / `middle_brow_region` / `right_brow_region` (33 distinct brow landmarks)
     - `ears`, `left_parotid_region`, `right_parotid_region` -> zeroed so static scan contours
       never drag cheeks.
     """

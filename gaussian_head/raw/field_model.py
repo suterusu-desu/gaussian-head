@@ -131,8 +131,9 @@ class SurfHeadAvatar(nn.Module):
     _lid_ao_side = BaseAvatarState._lid_ao_side
     _corneal_refraction_shift = BaseAvatarState._corneal_refraction_shift
 
-    def __init__(self, rig: OfficialGNMRig, field):
+    def __init__(self, rig: OfficialGNMRig, field, *, volumetric=False):
         super().__init__()
+        self.volumetric = volumetric
         self.rig = rig
         dev = rig.device
 
@@ -297,10 +298,11 @@ class SurfHeadAvatar(nn.Module):
         self.lid_ao_w = nn.Parameter(torch.tensor([-1.1, -2.0], dtype=torch.float32, device=dev))
         self.lid_ao_log_sig = nn.Parameter(torch.tensor([0.5, 0.3], dtype=torch.float32, device=dev))  # ~1.6mm, ~1.3mm
 
+        if self.volumetric:
+            # The attached free-space population is fixed throughout growth.
+            self.register_buffer('free_scales', torch.as_tensor(s_np[part_np == PART_HAIR],
+                                  dtype=torch.float32, device=dev), persistent=False)
         self.rebuild_index_buffers()
-
-        # Precompute neck fade reference throat factor
-        self.throat_z_ref = -68.0
         print(f'SurfHeadAvatar initialized: N={len(face_np)} splats '
               f'(skin={(part_np==PART_SKIN).sum()}, hair={(part_np==PART_HAIR).sum()}, '
               f'eye_in={(part_np==PART_EYE_INNER).sum()}, cornea={(part_np==PART_CORNEA).sum()}, '
@@ -311,6 +313,9 @@ class SurfHeadAvatar(nn.Module):
     def rebuild_index_buffers(self):
         """Precompute static LongTensor indices for rigid hair, dynamic face, inner eyes & cornea (zero runtime syncs)."""
         eye_idx = torch.nonzero(self.part_id == PART_EYE_INNER, as_tuple=False).reshape(-1)
+        if self.volumetric:
+            free = torch.nonzero(self.part_id == PART_HAIR, as_tuple=False).reshape(-1)
+            self.register_buffer('free_idx', free.contiguous(), persistent=False)
         tri_c_x = self.rig.T_c[self.binding[eye_idx], 0]
         self.register_buffer('eye_right_idx', eye_idx[tri_c_x <= 4.0].contiguous(), persistent=False)
         self.register_buffer('eye_left_idx', eye_idx[tri_c_x > 4.0].contiguous(), persistent=False)
@@ -495,13 +500,11 @@ class SurfHeadAvatar(nn.Module):
             colors = colors.clone()
             colors[c_idx] = (spec / cor_op[:, None]).clamp(0.0, 4.0)
 
-        tilt = (W[1, 2] / W[1, 1].clamp_min(0.26)).clamp(0.0, 1.2)
-        y_fade = means[:, 1] + tilt * F_nn.relu(means[:, 2] + 34.0) * torch.clamp((means[:, 1] - 83.0) / 33.0, 0.0, 1.0)
-        throat = torch.clamp((means[:, 2] - self.throat_z_ref) / 22.0, 0.0, 1.0)
-        throat = throat * throat * (3.0 - 2.0 * throat)
-        t_b = torch.clamp((151.0 - y_fade + 18.0 * (1.0 - throat)) / 41.0, 0.0, 1.0)
-        base = (t_b * t_b * (3.0 - 2.0 * t_b))[:, None]
-        colors = torch.lerp(self.bg[None, :], torch.minimum(colors, 0.86 + base * 3.0), base * base)
+        # Photometric supervision covers the neck. No presentation fade belongs
+        # in a training field, even when the inspection background is dark.
+        if self.volumetric:
+            from .volume_parent import thickness
+            scales = thickness(scales, self.free_idx, self.free_scales)
 
         return means, quats, scales, opacities, colors, V_def, delta_reg
 
@@ -510,13 +513,19 @@ class SurfHeadAvatar(nn.Module):
                bg_override: torch.Tensor = None, joint_rot: torch.Tensor = None,
                translation: torch.Tensor = None, slide_lids: bool = True, neutral_fast: bool = False,
                deltas=None, openxr_68: torch.Tensor = None):
-        """Single-pass gsplat 1.5.3 2DGS rasterization with auxiliary M_surf channel for hair-safe L_d/L_n."""
+        """Project active material and its visibility-weighted geometric evidence together."""
         means, quats, scales, opacities, colors, V_def, delta_reg = self.forward_field(
             expr, gaze_deg, W, joint_rot=joint_rot, translation=translation,
             sh_degree=sh_degree, slide_lids=slide_lids, neutral_fast=neutral_fast,
             deltas=deltas, openxr_68=openxr_68
         )
         m_surf = self.is_surf_tbl[self.part_id][:, None]  # (N, 1)
+        if self.volumetric:
+            from .volume_parent import draw
+            bg = self.bg if bg_override is None else bg_override
+            packet = draw(means, quats, scales, opacities, colors, W, K, res, bg, m_surf,
+                          regularize=distloss, absgrad=absgrad)
+            return dict(packet, V_def=V_def, delta_reg=delta_reg)
         feat = torch.cat([colors, m_surf], dim=-1)         # (N, 4)
 
         from gsplat.rendering import rasterization_2dgs

@@ -32,6 +32,10 @@ def main(argv=None):
     parent.add_argument("--stage1", type=int)
     parent.add_argument("--stage2", type=int)
     parent.add_argument("--resume", action="store_true", help="Resume from completed stage1.pt")
+    parent.add_argument("--binding-only", action="store_true", help="Stop after writing stage1.pt")
+    parent.add_argument("--predicted", action="store_true", help="Use all matching raw GNM Prediction fits")
+    parent.add_argument("--measured-closure", action="store_true", help="Preserve the measured closed lid margins")
+    parent.add_argument("--volume", action="store_true", help="Train the parent with volumetric splats")
     args = parser.parse_args(argv)
     ctx = AssetContext.from_json(args.actor)
     torch.set_num_threads(3)
@@ -48,7 +52,8 @@ def main(argv=None):
         from .field_train import run_parent
 
         run_parent(ctx, args.captures, args.out, align=args.align, stage1=args.stage1,
-                   stage2=args.stage2, resume=args.resume)
+                   stage2=args.stage2, resume=args.resume, binding_only=args.binding_only,
+                   predicted=args.predicted, volumetric=args.volume, closure=args.measured_closure)
 
 
 if __name__ == "__main__":

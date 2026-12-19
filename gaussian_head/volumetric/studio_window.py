@@ -186,6 +186,7 @@ class Studio(QMainWindow):
             ("Right", lambda: self.step(1)),
             ("R", self.clear),
             ("F", self.focus_btn.click),
+            ("H", self.whole.click),
             ("B", self.do_blink),
             ("D", self.compare_key),
             ("]", lambda: self.chapter(1)),
@@ -284,7 +285,14 @@ class Studio(QMainWindow):
             line.setContentsMargins(0, 5, 4, 5)
             for field in group:
                 self.add_control(line, field)
+                if field[0] == "smile" and "joint_effort" in self.opt.ctx.calibration:
+                    self.add_control(line, ("joy", "Laugh effort", 0, 1))
+                    self.faders["joy"][0].setToolTip("Add range to an open smile. Right-click to reset.")
             if j == 3:
+                self.whole = button("Inspect whole head", self.fit_head,
+                                    "Fixed wide lens, no portrait falloff  ·  H", True)
+                self.whole.setChecked(self.opt.whole_head)
+                line.addWidget(self.whole)
                 line.addWidget(button("Center camera", self.home))
                 line.addWidget(label("Drag on the portrait to turn the head.", "Meta"))
             line.addStretch()
@@ -319,6 +327,12 @@ class Studio(QMainWindow):
     def compare(self):
         self.request()
 
+    def fit_head(self):
+        if self.locked:
+            self.locked = False
+        self.update_controls()
+        self.request()
+
     def chapter(self, step):
         if self.track.tracked:
             return
@@ -337,6 +351,8 @@ class Studio(QMainWindow):
             return
         available = self.locked or self.track.blink
         self.diff.setVisible(available)
+        whole = self.whole.isChecked() and not self.locked
+        self.faders["zoom"][0].setEnabled(not whole)
         self.num += 1
         req = (
             self.num,
@@ -346,6 +362,7 @@ class Studio(QMainWindow):
             self.locked,
             self.opt.size,
             available and self.diff.isChecked(),
+            whole,
         )
         self.worker.submit(req)
 
@@ -370,14 +387,15 @@ class Studio(QMainWindow):
             fps = self.track.fps
             t = self.frame_id / fps
             position = f"{self.frame_id + 1} / {self.track.count}"
-            if self.track.stereo is not None:
+            if self.track.stereo is not None or self.track.neutral:
                 self.counter.setText(f"View {position}")
             else:
                 self.counter.setText(f"{t:05.2f} s  ·  {position}")
             if self.track.tracked:
-                name = "Matched capture" if self.locked else "Captured motion · Free view"
-                if self.track.stereo is not None:
-                    name = "Matched stereo view" if self.locked else "Stereo pose · Free view"
+                name = "Training view" if self.locked else "Captured pose · Free view"
+                source = self.opt.captures.source_video(self.track, self.frame_id)
+                if source is not None:
+                    name += f"  ·  {source[0]} f{source[1]}"
             else:
                 name = "Live controls" if self.isfree else self.track.score.labels[self.frame_id]
             self.caption.setText(name)
@@ -489,6 +507,7 @@ class Studio(QMainWindow):
         if self.track.tracked:
             self.q = base()
             self.locked = True
+            self.whole.setChecked(False)
             self.update_controls()
             self.request()
 
@@ -516,6 +535,8 @@ class Studio(QMainWindow):
     def adjust(self, k, v):
         if self.setting:
             return
+        if k == "zoom":
+            self.whole.setChecked(False)
         if k in base():
             return self.camera(**{k: v})
         if self.track.tracked:
@@ -535,7 +556,8 @@ class Studio(QMainWindow):
         )
 
     def zoom(self, steps):
-        self.adjust("zoom", max(0.62, min(1.78, self.q["zoom"] * 1.08**steps)))
+        z = self.last[0][3]["zoom"] if self.whole.isChecked() and self.last else self.q["zoom"]
+        self.adjust("zoom", max(0.62, min(1.78, z * 1.08**steps)))
 
     def center_eyes(self):
         if self.track.tracked:
@@ -594,8 +616,10 @@ class Studio(QMainWindow):
         if self.shutting:
             return
         request, y, z, residual, ms = data
-        _num, k, _i, _q, locked, _n, inspect = request
+        _num, k, _i, q, locked, _n, inspect, whole, edge = request
         if k != self.mode or locked != self.locked:
+            return
+        if whole != (self.whole.isChecked() and not self.locked):
             return
         if inspect != ((self.track.blink or locked) and self.diff.isChecked()):
             return
@@ -610,6 +634,14 @@ class Studio(QMainWindow):
             self.lap = t
             self.draws = 0
         self.last = data
+        if whole:
+            self.faders["zoom"][1].setText(readable("zoom", q["zoom"]))
+            status = "Edge contact" if edge >= 0.5 / 255 else "Whole head"
+            self.hint.setText(f"{status}   ·   H to return to portrait")
+        elif locked:
+            self.hint.setText("Drag to detach   ·   H for whole head")
+        else:
+            self.hint.setText("Drag to orbit   ·   Scroll to zoom   ·   H for whole head")
         self.save.setEnabled(True)
         self.view.rendered = y
         self.view.reference = z
@@ -623,7 +655,7 @@ class Studio(QMainWindow):
         if not self.last:
             return
         req, y, _z, _residual, _ms = self.last
-        _, k, i, q, locked, _n, inspect = req
+        _, k, i, q, locked, _n, inspect, whole, edge = req
         out = self.opt.out
         try:
             out.mkdir(parents=True, exist_ok=True)
@@ -632,7 +664,9 @@ class Studio(QMainWindow):
             if not y.save(str(path.with_suffix(".png"))):
                 raise OSError("Could not write PNG")
             track = self.opt.tracks[k]
+            source = self.opt.captures.source_video(track, i) if track.tracked else None
             info = {
+                **self.opt.actor_record,
                 "model": str(self.opt.ctx.checkpoint),
                 "actions": str(self.opt.ctx.actions),
                 "size": y.width(),
@@ -642,6 +676,8 @@ class Studio(QMainWindow):
                 "tracked": track.tracked,
                 "descriptor": str(self.opt.captures.path) if track.tracked else None,
                 "source_index": self.opt.captures.source_index(track, i) if track.tracked else None,
+                "source_video": source[0] if source is not None else None,
+                "source_video_frame": source[1] if source is not None else None,
                 "stereo_group": track.stereo,
                 "driver_index": track.start + i if track.tracked and not track.neutral else None,
                 "matched": locked,
@@ -649,7 +685,9 @@ class Studio(QMainWindow):
                 "accelerate": self.opt.accelerate,
                 "reuse": self.opt.reuse,
                 "integrate": True,
-                "base": None if locked else 3,
+                "base": None if locked or whole else 3,
+                "whole_head": whole,
+                "edge_alpha": edge,
                 "torso": "unified",
             }
             path.with_suffix(".json").write_text(json.dumps(info, indent=2))
@@ -708,6 +746,23 @@ class Studio(QMainWindow):
 
         require(self.last[1].width() == self.opt.size and self.last[2] is None, "rest frame")
         grab("rest")
+        if not self.whole.isChecked():
+            self.whole.click()
+            yield
+        require(self.last[0][7] and self.last[0][8] < 0.5 / 255, "whole head edge clearance")
+        grab("whole-head")
+        self.whole.click()
+        yield
+        require(self.last[0][8] is None, "portrait restored")
+        if "joint_effort" in self.opt.ctx.calibration:
+            for key in ("jaw", "smile", "joy"):
+                self.faders[key][0].setValue(1000)
+            yield
+            require(self.q.get("joy") == 1.0, "laugh effort slider")
+            grab("effort")
+            self.clear()
+            yield
+            require(self.faders["joy"][0].value() == 0, "laugh effort reset")
         self.preset("lift")
         yield
         require(self.q["brow"] == 1.0, "raised brow")

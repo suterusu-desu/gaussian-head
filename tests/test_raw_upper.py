@@ -21,10 +21,24 @@ def test_witnesses_ignore_excluded_frames_and_variable_hold_counts():
     skip = np.arange(n) % 8 == 3
     seq = SimpleNamespace(ranges=ranges, check=skip, observed={"eye_closed": np.zeros((n, 2), bool)})
     rng = np.random.default_rng(19)
-    cap = SimpleNamespace(sequence=seq, e=rng.normal(size=(n, 383)).astype("f"), g=np.zeros((n, 2)))
+    cap = SimpleNamespace(sequence=seq, e=rng.normal(size=(n, 383)).astype("f"), g=rng.normal(size=(n, 2)))
     data = witnesses(cap)
     assert data["fiber_metric"].shape == (2, 100, 100)
-    assert data["canthus_poses"].shape == (6, 385)
+    assert data["canthus_poses"].shape == (8, 385)
+
+    def donor(take, start, stop):
+        lo, hi = ranges[take - 1]
+        ids = np.arange(lo + start, min(lo + stop, hi))
+        ids = ids[~skip[ids]]
+        e = cap.e[ids]
+        weights = 1 / (0.75 + np.linalg.norm(e - np.median(e, axis=0), axis=1))
+        return np.average(np.column_stack((e, cap.g[ids])), axis=0, weights=weights)
+
+    expected = [
+        donor(1, 96, 113), donor(7, 0, 1000), donor(2, 79, 84), donor(2, 66, 74), donor(3, 177, 189),
+        0.76 * donor(2, 178, 185) + 0.24 * donor(4, 190, 195), donor(4, 95, 110), donor(3, 108, 125),
+    ]
+    np.testing.assert_array_equal(data["canthus_poses"], np.asarray(expected, dtype="f"))
     assert not data["gaze_follow"][:, 200:].any()
     cap.e[skip] = np.nan
     cap.g[skip] = np.nan

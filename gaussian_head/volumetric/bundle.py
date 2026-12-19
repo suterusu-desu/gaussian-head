@@ -84,6 +84,18 @@ def bundle(config: Path, destination: Path) -> Path:
         # Record the machine dependencies separately. No paths to source
         # projects, binary extensions or private capture pixels are needed.
         manifest["asset_hashes"] = locked
+        manifest["asset_roles"] = {
+            **{key: manifest[key] for key, path in inputs.items() if path is not None},
+            **{"calibration/" + key: name for key, name in manifest["calibration"].items()},
+        }
+        # Retain the camera solve's identity after relocation without shipping
+        # source photographs, tracking paths or the scene archive.
+        scene = inputs["subject"].with_name("scene.npz")
+        if ctx.capture_scene_sha256 is not None:
+            manifest["capture_scene_sha256"] = ctx.capture_scene_sha256
+        elif (inputs["subject"].name == "subject.npz" and ctx.landmarks is not None
+              and ctx.landmarks.parent == scene.parent and scene.is_file()):
+            manifest["capture_scene_sha256"] = file_sha256(scene)
         manifest["gnm_hash"] = file_sha256(model)
         manifest["vertex_group_hashes"] = {
             p.name: file_sha256(p) for p in sorted(groups.glob("*.npz"))

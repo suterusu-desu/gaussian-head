@@ -22,6 +22,7 @@ from .hooks import (
     Fibers,
     bind_lip_pressure,
     bind_pressure,
+    protect_transport,
 )
 from .loader import restore_volumetric_model
 from .material import Footprint, portrait
@@ -46,6 +47,7 @@ class VolumetricStage:
         surface_cache: bool = False,
         return_vertices: bool = False,
         torso: str | bool = "unified",
+        isolate_mouth: bool = True,
         accelerate: bool = True,
         reuse: bool = True,
         device: str | torch.device = "cuda",
@@ -58,7 +60,8 @@ class VolumetricStage:
         if self.reuse and not accelerate:
             raise ValueError("Playback acceleration required when reuse=True")
 
-        ensure_gsplat(self.ctx.gsplat_cuda_dir)
+        if self.device.type == "cuda":
+            ensure_gsplat(self.ctx.gsplat_cuda_dir)
 
         actions_path = Path(actions) if actions is not None else self.ctx.actions
         if actions_path is None:
@@ -70,6 +73,8 @@ class VolumetricStage:
         self.control = VolumetricController(actions_path)
         self.control.muscles = bool(self.control.d.get("frontalis", False))
         self.net = restore_volumetric_model(self.ctx, ckpt_path, device=self.device).eval()
+        if bool(self.control.d.get("cranial_guard", False)):
+            protect_transport(self.net)
         self.label = ckpt_path.parent.name
         self.A = self.net.A
         self.fade = bool(fade)
@@ -120,6 +125,19 @@ class VolumetricStage:
                 raise ValueError("Missing separate brow and canthus drive")
             width += 1
 
+        self.joy_slot = width if "joint_effort" in self.ctx.calibration else None
+        self.probes = None
+        if self.joy_slot is not None:
+            width += 6
+            if isolate_mouth:
+                from .oral_probes import OralProbes
+
+                probes = OralProbes(self.net, self.joy_slot - 18)
+                if probes.vertices.size:
+                    self.probes = probes
+                    self.probe_slot = slice(width, width + probes.size)
+                    width += probes.size
+
         self.torso = torso
         if self.torso:
             if self.fade and not self.net.fmt.get("jaw_material", {}).get("anchor"):
@@ -137,6 +155,11 @@ class VolumetricStage:
         self.e = self.native[:383]
         self.g = self.native[383:385]
         self.W = self.native[385:401].view(4, 4)
+
+        if "silhouette" in self.ctx.calibration:
+            from .silhouette import configure as configure_silhouette
+
+            configure_silhouette(self)
 
         if self.control.muscles:
             self.net.tissue.effort = self.native[401:601]
@@ -165,6 +188,29 @@ class VolumetricStage:
             )
         if bool(self.control.d.get("brow_family", False)):
             self.net.brow_glint = BrowGlint(self.A)
+        if "oral_field" in self.ctx.calibration:
+            from .oral_field import configure as configure_oral
+
+            configure_oral(self)
+        if "corner_motion" in self.ctx.calibration:
+            from .corner_motion import configure as configure_corners
+
+            configure_corners(self)
+        if "ocular" in self.ctx.calibration:
+            from .ocular import configure as configure_ocular
+
+            configure_ocular(self)
+        if self.joy_slot is not None:
+            from .joint_effort import configure as configure_effort
+
+            configure_effort(self, self.native[self.joy_slot : self.joy_slot + 6])
+            if self.probes is not None:
+                self.probes.signal = self.native[self.probe_slot]
+                self.control.probes = self.net.oral_probes = self.probes
+        if "maxilla" in self.ctx.calibration:
+            from .maxilla.runtime import install as install_maxilla
+
+            install_maxilla(self, self.ctx.resolve_calibration("maxilla"))
         if accelerate:
             self.deploy = install_live(self.net)
 
@@ -251,6 +297,22 @@ class VolumetricStage:
                 assert all(torch.equal(x, y) for x, y in zip(self.cached, eager)), f"Reuse graph not bit-exact: {err}"
 
     def load(self, e: np.ndarray, g: np.ndarray, W: np.ndarray, torso: np.ndarray | None = None) -> None:
+        slot = getattr(self, "joy_slot", None)
+        if slot is not None:
+            # Old and OpenXR packets carry no extension. Clear stale gains.
+            packet = self.arr[slot : slot + 6]
+            width = slot - 2 - 16  # gaze and camera are separate inputs
+            probes = getattr(self, "probes", None)
+            if e.shape == (width + 6,) or (probes is not None and e.shape == (width + probes.size + 6,)):
+                gain = e[-6:]
+                if not np.isfinite(gain).all() or gain.min() < 0 or gain.max() > 1:
+                    raise ValueError("Invalid laugh effort")
+                packet[:] = gain
+                e = e[:-6]
+            else:
+                packet.fill(0)
+            if probes is not None:
+                e = probes.load(e, self.arr[self.probe_slot])
         if torso is not None:
             if not self.torso:
                 raise ValueError("This stage has no torso input")
@@ -323,12 +385,15 @@ class VolumetricStage:
         extras=None,
         torso: np.ndarray | None = None,
         presentation_base: int | None = None,
+        return_alpha: bool = False,
     ):
         x, cov, o, c = self.field(e, g, W, torso=torso)
         if presentation_base is not None and presentation_base > 0:
             c, o = portrait(x, self.W, self.A.bg, c, o, presentation_base)
         labels = self.A.tags if tag else extras
         rgb, alpha, mass, info = self.raster((x, cov, o, c), self.W, T(K, device=self.device), n, labels)
+        if return_alpha and not (tag or extras is not None):
+            return rgb, alpha
         return (rgb, alpha, mass) if tag or extras is not None else rgb
 
     def prepare(self, q: dict[str, Any], n: int = 800, zoom: float = 1.0, xr: bool = False):

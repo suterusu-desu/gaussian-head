@@ -47,6 +47,7 @@ from ..skin_neck import (
 from .canonical_stage import transfer_response_weights
 from .data import CaptureSequence, FineTrainingSamples, TrainingSamples
 from .losses import at_rate, bbox, nn_clip, percept, radius_loss, robust
+from .portrait import Portraits
 
 
 def train_response(
@@ -156,6 +157,7 @@ def train_refined(
             )
 
     D = FineTrainingSamples(seq, driver, dev=dev)
+    portraits = Portraits(seq, dev)
     groups = [dict(params=params, lr=lr, start=lr) for params, lr in net.groups()]
     opt = torch.optim.Adam(groups, eps=1.0e-9, fused=(dev.type == "cuda"))
 
@@ -180,6 +182,10 @@ def train_refined(
             tag = A.tags if prev is None else torch.cat((A.tags, prev[1] - uv), 1)
             y, alpha_im, p, _ = project(x, None, None, o, c, W, K, A.bg, 720, A.eps, tag, cov)
             loss = D.objective(i, y, p)
+            if i in portraits:
+                # Keep the proxy's localized seal constraints and supplement
+                # the whole-frame term with the original, finer observation.
+                loss = loss + 0.35 * portraits.detail(i, net, (x, cov, o, c), W, K)
             mismatch = y - D.target(i)
             if i < D.S.size:
                 gap = net.rim_gap(V)
@@ -518,6 +524,7 @@ def train_surface_skin(
     net.fmt["finish"] = variant
     D = TrainingSamples(seq, driver, dev=dev)
     skin = net.finish
+    portraits = Portraits(seq, dev)
     groups = [(skin.shading, 0.018), (skin.adjust, 0.011), (skin.lobes, 0.008), (skin.state, 0.008)]
     opt = torch.optim.Adam([dict(params=[p], lr=r, start=r) for p, r in groups],
                            eps=1.0e-9, fused=(dev.type == "cuda"))
@@ -535,8 +542,11 @@ def train_surface_skin(
         x, S_cov, o, c, reg = net.finish(x, S_cov, o, c, W, L, Q)
         if hasattr(net, "aperture"):
             x, S_cov, _ = net.aperture(V, x, S_cov)
-        y = net.raster((x, S_cov, o, c), W, K, 720)[0]
-        z = D.target(i)
+        if i in portraits:
+            y, z = portraits.draw(i, net, (x, S_cov, o, c), W, K)
+        else:
+            y = net.raster((x, S_cov, o, c), W, K, 720)[0]
+            z = D.target(i)
         loss = percept(y, z) + 2.5 * radius_loss(y, z) + reg
         loss.backward()
         nn_clip(net.finish)
@@ -573,6 +583,7 @@ def train_strain(
     strain.neighbors = T(nn[:, 1:], device=dev).long()
 
     D = TrainingSamples(seq, driver, dev=dev)
+    portraits = Portraits(seq, dev)
     groups = [([strain.spline], 0.0082), ([strain.texture], 0.016), (list(strain.mapper.parameters()), 0.0011)]
     opt = torch.optim.Adam([dict(params=p, lr=r, start=r) for p, r in groups],
                            eps=1.0e-9, fused=(dev.type == "cuda"))
@@ -587,8 +598,12 @@ def train_strain(
         with torch.no_grad():
             frozen = parent.field(D.e[i], D.g[i], D.W[i])[0]
         (x, C, o, c), reg, _ = strain(*frozen, D.e[i, :200])
-        y = parent.raster((x, C, o, c), D.W[i], D.K[i], 720)[0]
-        loss = percept(y, D.target(i)) + 3.25 * radius_loss(y, D.target(i)) + reg
+        if i in portraits:
+            y, z = portraits.draw(i, parent, (x, C, o, c), D.W[i], D.K[i])
+        else:
+            y = parent.raster((x, C, o, c), D.W[i], D.K[i], 720)[0]
+            z = D.target(i)
+        loss = percept(y, z) + 3.25 * radius_loss(y, z) + reg
         loss.backward()
         nn_clip(strain)
         opt.step()

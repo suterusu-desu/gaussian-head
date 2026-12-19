@@ -46,6 +46,8 @@ def main():
         if key == "rest":
             cmd.add_argument("--epochs", type=int, default=9)
             cmd.add_argument("--detail-epochs", type=int, default=9)
+            cmd.add_argument("--angular-epochs", type=int, default=0,
+                             help="Fit transported SH3 after recombination (zero skips the pass)")
         if key in ("response", "density", "refine"):
             cmd.add_argument("--rest", type=Path, help="Override the input rest field, e.g. mobile/rest.pt")
         if key in ("density", "refine"):
@@ -104,7 +106,8 @@ def main():
     elif args.command == "fit":
         path = fit_surface(ctx, cap, out, **params)
     elif args.command == "rest":
-        path = fit_rest(ctx, cap, out, epochs=args.epochs, detail_epochs=args.detail_epochs)
+        path = fit_rest(ctx, cap, out, epochs=args.epochs, detail_epochs=args.detail_epochs,
+                        angular_epochs=args.angular_epochs)
     elif args.command == "response":
         path = train_response(ctx, seq, cap.driver, out, source_tag=args.rest_tag, **params)
     elif args.command == "density":

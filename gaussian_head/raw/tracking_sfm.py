@@ -62,14 +62,20 @@ def bundle(col, db, images, ids, root, workers):
     options.ba_global_frames_ratio = 1.36
     options.ba_global_points_ratio = 1.45
     best = None
-    # Use a wide-baseline central pair, then try automatic initialization if needed.
-    for fixed in (True, False):
-        options.init_image_id1 = ids["0105.bmp"] if fixed else -1
-        options.init_image_id2 = ids["0138.bmp"] if fixed else -1
-        options.ba_refine_focal_length = not fixed
-        dst = root / ("fixed" if fixed else "automatic")
+    # An almost stationary interval or an eyelid change can spoil the
+    # central pair. Move the seed along the existing match graph before
+    # falling back to automatic initialization. Keep all acceptance checks.
+    attempts = [(105, 138), (78, 111), (126, 159), (54, 87), None]
+    for attempt, seed in enumerate(attempts):
+        options.init_image_id1 = ids[f"{seed[0]:04d}.bmp"] if seed else -1
+        options.init_image_id2 = ids[f"{seed[1]:04d}.bmp"] if seed else -1
+        options.init_num_trials = 8 if seed else 200
+        options.ba_refine_focal_length = seed is None
+        dst = root / f"attempt-{attempt}"
         dst.mkdir()
         for model in col.incremental_mapping(db, images, dst, options=options).values():
+            if model.num_points3D() <= 2000:
+                continue
             if best is None or model.num_reg_images() > best.num_reg_images():
                 best = model
         if best is not None and best.num_reg_images() == len(ids):

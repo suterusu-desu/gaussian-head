@@ -9,7 +9,7 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
-from .context import AssetContext
+from .context import AssetContext, file_sha256
 from .studio_tracks import Captures, Track, independent
 
 
@@ -24,6 +24,14 @@ class Settings:
     test: bool
     accelerate: bool
     reuse: bool
+    actor_record: dict
+    whole_head: bool = False
+
+
+def actor_record(path: Path, ctx: AssetContext) -> dict:
+    """Record the configuration once, before a live asset can change on disk."""
+    return {"actor": str(path), "actor_sha256": file_sha256(path),
+            "assets_sha256": ctx.actor_hashes()}
 
 
 def launch(
@@ -35,6 +43,7 @@ def launch(
     test: bool = False,
     accelerate: bool = True,
     reuse: bool = True,
+    whole_head: bool = False,
 ) -> int:
     """Start the desktop app on its own Qt main loop, optionally without a display."""
     if size not in (720, 800, 960, 1080, 1280, 1440, 1600, 1920):
@@ -42,11 +51,12 @@ def launch(
     path = Path(config).expanduser().resolve()
     ctx = AssetContext.from_json(path)
     captures = Captures(tracks) if tracks else None
-    menu = independent()
+    menu = independent(effort="joint_effort" in ctx.calibration)
     if captures:
         menu.extend(captures.tracks)
     target = Path(out).expanduser().resolve() if out else path.parent / ("studio-test" if test else "stills")
-    opt = Settings(path, ctx, menu, captures, size, target, test, accelerate, accelerate and reuse)
+    opt = Settings(path, ctx, menu, captures, size, target, test, accelerate, accelerate and reuse,
+                   actor_record(path, ctx), whole_head)
     if test:
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         target.mkdir(parents=True, exist_ok=True)
@@ -104,6 +114,7 @@ def main() -> int:
     parser.add_argument("--size", type=int, default=960)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--test", action="store_true")
+    parser.add_argument("--whole-head", action="store_true")
     parser.add_argument("--live", dest="accelerate", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--reuse", action=argparse.BooleanOptionalAction, default=True)
     return launch(**vars(parser.parse_args()))
