@@ -9,10 +9,9 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 import torch
 
-from ..volumetric.base_rig import (
-    BaseAvatarState, OfficialGNMRig, PART_LIP_UPPER, PART_LIP_LOWER,
-    PART_MOUTH_SOCK, PART_TEETH_UPPER, PART_TEETH_LOWER, PART_TONGUE,
-)
+from ..volumetric.base_rig import BaseAvatarState, OfficialGNMRig
+from .field_contact import contact_rest
+from .field_mouth import mouth_color, mouth_samples, lip_color
 from ..volumetric.train.data import SplitSpec, DEFAULT_NEUTRAL_CHECK
 from ..volumetric.train.freespace import attach_to_gnm_mesh, separate_hair_ears_and_resample_skin
 from .field_cloud import read_scene, write_npz
@@ -127,30 +126,15 @@ def _lid_radiance(points, color, lid, exterior, total, weight):
         color[unseen] = np.median(color[support[neighbors]], axis=1)
 
 
-def _tissue(rig, cloud, W, K, frames, captures):
+def _tissue(rig, cloud, W, K, frames, captures, shell):
     """Initialize hidden tissue with observations from the subject's own captures."""
     V,F = rig.V_rest_np,rig.F_np
     tri=V[F]
-    part=rig.tri_part_np
     rng=np.random.default_rng(712)
-    # Separate the observed lid surface from socket lining at the moving margin.
     rims = lid_samples(rig, rng)
     globes = globe_samples(rig, rng)
-    # Initial footprint in mm. The optimizer subsequently fits all surfaces
-    # and splits them according to measured raster-space gradient support.
-    regions = [
-        (2,np.isin(part,[PART_LIP_UPPER,PART_LIP_LOWER]),12002,.28,.18),
-        (5,part==PART_MOUTH_SOCK,17051,.71,.69),
-        (6,part==PART_TEETH_UPPER,15101,.44,.88),
-        (7,part==PART_TEETH_LOWER,12184,.65,.84),
-        (8,part==PART_TONGUE,11298,.58,.90),
-    ]
-    rows=[rims]
-    for kind,group,n,radius,opacity in regions:
-        if kind == 5:
-            rows.append(globes)
-        ids,w = _sample(tri,np.flatnonzero(group),n,rng)
-        rows.append((ids,w,np.full(n,kind,'i4'),np.full(n,radius,'f'),np.full(n,opacity,'f')))
+    roll, interior = mouth_samples(rig, rng, shell=shell)
+    rows = [rims, roll, globes, *interior]
     face,bary,kind,size,opacity = [np.concatenate(x) for x in zip(*rows)]
     a,b,c=tri[face].transpose(1,0,2)
     normal=_unit(np.cross(b-a,c-a))
@@ -160,6 +144,7 @@ def _tissue(rig, cloud, W, K, frames, captures):
     x=(tri[face]*bary[:,:,None]).sum(1)
     outer_lid = (kind == 1) & rig.G["skin_exterior"][F[face]].all(1)
     x[outer_lid] -= .15 * normal[outer_lid]
+    x[kind == 2] -= .73 * normal[kind == 2]
     s=np.column_stack([size,size,.62*size])
     # Start with the local fitted radiance, used only as a fallback for grazing observations.
     idx=cKDTree(cloud['x']).query(x)[1]
@@ -208,35 +193,18 @@ def _tissue(rig, cloud, W, K, frames, captures):
 
     hidden=~upper
     samples=_posed_views(captures,rig,face[hidden],bary[hidden])
-    intensity=samples.mean(-1)
-    for tag in (5,6,7,8):
-        # Teeth become visible in the brighter frames, tongue and
-        # inner mouth in darker ones. Reject occluding lip observations.
-        select=kind[hidden]==tag
-        tooth=tag in (6,7)
-        lum=intensity[:,select]
-        rgb=samples[:,select,:]
-        metric=(lum-.7*(rgb[:,:,0]-rgb[:,:,2])) if tooth else -lum
-        if not np.isfinite(metric).any():
-            raise ValueError('Missing projected mouth pixels in calibrated stereo views')
-        order=np.argsort(-np.nan_to_num(metric,nan=-np.inf),axis=0)
-        best=np.take_along_axis(rgb,order[:3,:,None],axis=0)
-        valid=np.isfinite(best).all(2)
-        color=np.nansum(best,0)/np.maximum(1,valid.sum(0)[:,None])
-        measured=color[valid.any(0)]
-        median=np.median(measured,0)
-        color[~valid.any(0)]=median
-        col[kind==tag]=.7*color+.3*median
+    col[kind == 2] = lip_color(x[kind == 2], W, K, frames)
+    col[hidden] = mouth_color(x[hidden], kind[hidden], samples)
     return dict(x=x,q=q,s=s,o=opacity,c=col,H=np.zeros((len(x),15,3),'f'),
                 face=face.astype('i4'),bary=bary,kind=kind)
 
 
 @torch.no_grad()
-def make_field(rig,cloud,W,K,frames,captures):
+def make_field(rig,cloud,W,K,frames,captures, *, shell=None):
     """Keep the volumetric exterior unchanged. Refit only mobile regions."""
     V,F,G=rig.V_rest_np,rig.F_np,rig.G
     attach=attach_to_gnm_mesh(cloud['x'],V,F,G)
-    tissue=_tissue(rig,cloud,W,K,frames,Path(captures))
+    tissue=_tissue(rig,cloud,W,K,frames,Path(captures),shell)
     # Preserve the free hair, ears and neck outside the active skin volume.
     # The input order here differs from the output, whose mobile prefix
     # and rigid suffix are explicitly delimited by count.
@@ -258,8 +226,10 @@ def run_attach(ctx,scene,neutral,out,captures=None):
     W,K,_,_,frames=read_scene(scene,neutral)
     rig, stats = calibrate_field_eyes(rig, W, K, captures or Path(scene).parent)
     print("Ocular attachment", stats, flush=True)
+    shell = rig.V_rest_np
+    rig = contact_rest(rig, W, K, Path(captures) if captures else Path(scene).parent)
     with np.load(out/'cloud.npz') as data:
         cloud={k:data[k] for k in 'xqsocH'}
-    field=make_field(rig,cloud,W,K,frames,captures or Path(scene).parent)
+    field=make_field(rig,cloud,W,K,frames,captures or Path(scene).parent,shell=shell)
     write_npz(path,**field)
     print('Attached',len(field['x']),'mobile',int(field['count']),'skin',int(field['skin']),flush=True)

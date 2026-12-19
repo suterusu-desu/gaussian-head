@@ -104,8 +104,16 @@ def calibrate_field_eyes(rig, W, K, captures, *, exclude_views=None):
     markers = [CORNEAL_APEX_INDEX[name] for name in ("right", "left")]
     apex = centers + OUTER_SCALE * (rig.V_rest_np[markers] - centers)
     shift, stats = _translations(apex, W, K, captures, exclude_views)
+    vertices = _layers(rig.V_rest_np, rig.F_np, rig.G, centers, shift)
+    r = rebind_rest(rig, vertices)
+    return r, {**stats, "inner_scale": INNER_SCALE, "outer_scale": OUTER_SCALE}
+
+
+@torch.no_grad()
+def rebind_rest(rig, vertices):
+    """Refresh the joint regressor, part assignments and tangent frames together."""
     r = copy(rig)
-    r.V_rest_np = _layers(rig.V_rest_np, r.F_np, r.G, centers, shift)
+    r.V_rest_np = vertices
     r.J_rest_np = (r.J_reg_np @ r.V_rest_np).astype("f")
     r.V_rest = torch.as_tensor(r.V_rest_np, device=r.device)
     r.J_rest = torch.as_tensor(r.J_rest_np, device=r.device)
@@ -120,7 +128,7 @@ def calibrate_field_eyes(rig, W, K, captures, *, exclude_views=None):
     a, b, _ = r.V_rest[r.F].unbind(1)
     u = torch.nn.functional.normalize(b - a, dim=-1, eps=1e-8)
     r.R_c = torch.stack([u, torch.linalg.cross(r.n_c, u, dim=-1), r.n_c], -1)
-    return r, {**stats, "inner_scale": INNER_SCALE, "outer_scale": OUTER_SCALE}
+    return r
 
 
 def _sample(area, select, density, minimum, rng, kind, size, opacity):

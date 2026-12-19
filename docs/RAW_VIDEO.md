@@ -32,6 +32,12 @@ recovered per actor. The fitter distributes lid Gaussians across both
 the external fold and a narrow strip of socket lining, and seeds the
 lining from measured lid color on the same side.
 
+The mouth needs a relaxed, closed neutral pose. The solver triangulates
+the lip seam from frontal neutral views, restores contact order on the
+inner surfaces, and samples the outer lip roll using the unmodified rim
+as the reference. Each jaw carries both enamel and gum tissue. The
+open-mouth studies supply the color evidence for teeth, lining and tongue.
+
 The temporal registration uses the first five frames of each performance
 as a neutral reference. Take 1 needs a still blink with open frames 17–20,
 closure through 34–53 and release. The brow lift uses take 2 frames 38–45.
