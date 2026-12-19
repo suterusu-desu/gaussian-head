@@ -712,7 +712,9 @@ class BlockDiagonalDeltas(nn.Module):
 class BaseAvatarState(nn.Module):
     """Lightweight parent-splat state loaded directly from stage2.pt (zero legacy training deps)."""
 
-    def __init__(self, rig: OfficialGNMRig, ckpt: dict, device: torch.device | str = "cuda"):
+    def __init__(
+        self, rig: OfficialGNMRig, ckpt: dict, device: torch.device | str = "cuda", *, training: bool = False,
+    ):
         super().__init__()
         self.rig = rig
         dev = torch.device(device)
@@ -724,6 +726,25 @@ class BaseAvatarState(nn.Module):
         self.register_buffer("jbs_self_logit", msd["jbs_self_logit"].to(dev))
         self.register_buffer("lid_ao_w", msd["lid_ao_w"].to(dev))
         self.register_buffer("lid_ao_log_sig", msd["lid_ao_log_sig"].to(dev))
+        if training:
+            # The fitted parent is frozen. Canonical optimization makes its own
+            # world-space leaves. Playback only needs the compact state above.
+            n = len(self.binding)
+            shapes = {
+                "q_local": (n, 4), "log_s_local": (n, 2), "op_logit": (n,),
+                "sh0": (n, 1, 3), "shN": (n, 15, 3),
+            }
+            for key, shape in shapes.items():
+                t = msd.get(key)
+                if not isinstance(t, torch.Tensor) or t.shape != shape or t.dtype != torch.float32 or not torch.isfinite(t).all():
+                    raise ValueError(f"Expected finite stage2 {key} with shape {shape} and dtype float32")
+                self.register_buffer(key, t.detach().to(dev))
+            caps = msd.get("max_scale_tbl")
+            if (not isinstance(caps, torch.Tensor) or caps.ndim != 1 or caps.dtype != torch.float32
+                    or not torch.isfinite(caps).all() or (caps <= 0).any()
+                    or (self.part_id < 0).any() or (self.part_id >= len(caps)).any()):
+                raise ValueError("Expected positive stage2 max_scale_tbl covering every parent part")
+            self.register_buffer("max_scale_tbl", caps.detach().to(dev))
         self.rebuild_index_buffers()
         self.eval()
 
@@ -832,12 +853,16 @@ def bind_cage(r: OfficialGNMRig, m: BaseAvatarState, D: BlockDiagonalDeltas, sub
     return BoundedDetail(m, D)
 
 
-def load_base_state(ctx: AssetContext, device: torch.device | str = "cuda"):
-    """Load OfficialGNMRig, BaseAvatarState, and BlockDiagonalDeltas from stage2.pt."""
+def load_base_state(ctx: AssetContext, device: torch.device | str = "cuda", *, training: bool = False):
+    """Load the rig, parent field, deltas and poses from stage2.pt.
+
+    Use training=True for the full parent field required by seed_canonical
+    and mobile rest recombination, including learned opacity and SH3 colors.
+    """
     dev = torch.device(device)
     rig = OfficialGNMRig(ctx, device=dev)
     ckpt = torch.load(ctx.resolve_stage2(), map_location=dev, weights_only=True)
-    avatar = BaseAvatarState(rig, ckpt, device=dev)
+    avatar = BaseAvatarState(rig, ckpt, device=dev, training=training)
     deltas = BlockDiagonalDeltas(ckpt["deltas"], device=dev)
     poses = {}
     if "e_dyn" in ckpt:

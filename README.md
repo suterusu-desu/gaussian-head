@@ -1,17 +1,31 @@
 # gaussian-head
 
-**Full-fidelity volumetric 3D Gaussian head runtime and multi-stage training pipeline built on anatomical [`google/GNM` v4](https://github.com/google/GNM) deformation** — PyTorch + CUDA `gsplat` + in-process NVRTC kernels + CUDA Graph buffer reuse + live Qt6 studio, pure MIT core.
+A native volumetric Gaussian head renderer, calibrated capture tools and interactive Qt viewer built on anatomical [google/GNM v4](https://github.com/google/GNM). Keep actor data, training inputs, model weights and review media in a private folder outside Git.
 
-Each character lives in its own private asset directory outside this repository. Actor captures, trained `.pt` weights, calibrated `actions.npz` control tables, and renders never belong in Git.
+## Start with the full actor
 
-## Architecture Overview (`v0.4.0`)
+Use the **volumetric** commands for a calibrated head. They load the actual response, optical transport, mouth, skin, shoulder and expression controls from the supplied archives. A separate small synthetic example below exercises the basic pipeline.
 
-`gaussian-head` provides two tightly integrated layers:
+```powershell
+uv pip install -e ".[cuda,ui,review]"
+gaussian-head volumetric-studio ../private/actor.json --tracks ../private/capture.json
+```
 
-1. **Full Production Volumetric Runtime & 10-Stage Training Pipeline (`gaussian_head.volumetric`)** — the complete multi-stage volumetric architecture supporting 725k+ Gaussian full-head reconstructions (free volumetric hair silhouette/curls/wisps + ear separation, closed-form 2D polar + footprint integration transport, 4-part articulated response, frontalis tissue, rigid dental arches + oral cavity/enamel/sublingual finish, meridional Snell corneal refraction + factored angular reflection integral + multi-sheet palpebral eyelids, skin micro-relief + forehead strain + jowl/cervical continuums + unified torso collar, actor-calibrated 596-D semantic + OpenXR-68 controls, in-process NVRTC C++17 kernels, and CUDA Graph live storage reuse).
-2. **Self-Contained Synthetic / Quick-Start Pipeline (`gaussian_head.model`, `gaussian_head.train`, `gaussian_head.fit`, `gaussian_head.verify`, `gaussian_head.studio`)** — a lightweight runnable pipeline for synthetic smoke testing, `google/GNM` v4 fitting (`--backend gnm-v4` or `--backend torch`), anti-blindfold verification, and live Qt6 inspection.
+Drag to orbit. Try **B** to blink, then play a matched take or an independent study. Omit `--tracks` to use only live controls and independent tests.
 
-## 10-Stage Volumetric Training Pipeline (`gaussian_head.volumetric.train`)
+- [Native viewer and controls](docs/VOLUMETRIC_STUDIO.md)
+- [Replay, comparison, packaging and checks](docs/RETENTION.md)
+- [Training from registered observations](docs/VOLUMETRIC_TRAINING.md)
+
+## Fit a new capture
+
+For a real capture, `gaussian-head fit` now selects [Google GNM Prediction](https://github.com/google/GNM/blob/main/gnm/prediction/README.md) by default. Install its [fitting dependencies](docs/DATASET_AND_TRAINING.md) first. The GLR landmarks, GMR initialization and temporal or multi-view fit provide measurements for registration. Studio uses the resulting rig and calibrated actor without running those predictors at display time. An existing registered take can be replayed without refitting it.
+
+Use one continuous performance or a synchronized set of views of a single pose per fit. Keep the calibrated subject, cameras and original takes when comparing changes. The basic quick-start training commands below do not recreate a finished actor from a new fit.
+
+The graph below describes the research stages. The available entry points resume from specific registered inputs or retained fields. The library does not automate every stage from arbitrary videos.
+
+## Volumetric training stages
 
 ```text
   Calibrated multi-view neutral orbit + dynamic performance & stereo captures
@@ -109,14 +123,14 @@ gaussian-head studio ./demo-project --checkpoint response --test
 | --- | --- |
 | `gaussian_head/volumetric/` | Full volumetric 3DGS runtime: `context.py` (`AssetContext` + SHA-256 verification), `raster.py` (`gsplat` + SH3 + pinhole camera), `base_rig.py` (`OfficialGNMRig`, `BaseAvatarState`, `BlockDiagonalDeltas`, `cage_weight`), `material.py` (`Material`, `Footprint`, `portrait`, `install_hair_sh`), `response.py` (`Response`, `Refined`, `Frontalis`, `Articulate`, `Aperture`, `Dental`), `optics.py` (`Lens`, `Oculus`, `Reflection`, `Window`, `Pigment`, `Incident`, `Scatter`, `PupilLight`, `Sky`, `Prism`, `Stroma`, `RestLight`), `eyelids.py` (`LidField`, `Rim`, `Tension`, `Fringe`, `Pin`, `Strand`, `Lamina`), `oral.py` (`Cavity`, `EnamelFinish`..`SublingualFinish`), `skin_neck.py` (`Surface`, `Strain`, `Limit`, `Mentalis`, `Jowl`, `Cervical`, `Collar`, `Recovery`, `Cast`, `install_auricle`), `controls.py` (`VolumetricController`), `hooks.py` (`MidPressure`, `PressureTransport`, `Arc`, `Fibers`, `Elevation`, `Canthus`, `Cranial`, `BrowGlint`), `loader.py` (`restore_volumetric_model`), `stage.py` (`VolumetricStage`), `scores.py` (`play`, `rotate`, `cases`, `sustained`, `alma`, `closure`), `parity.py` (stage-by-stage parity & unmasked band audit). |
 | `gaussian_head/volumetric/accel/` | In-process NVRTC C++17 compiler (`device.py`), 4 CUDA kernels (`material.cu`), compiled forward charts (`charts.py`), live accelerated transport/radiance (`live.py`), and TorchDispatch CUDA Graph buffer reuse (`reuse.py`). |
-| `gaussian_head/volumetric/train/` | Complete 10-stage volumetric training pipeline: `losses.py`, `data.py` (`SplitSpec`, `CaptureSequence`, `TrainingSamples`, `FineTrainingSamples`), `freespace.py`, `canonical_stage.py`, `register.py`, `stages.py`, `calibrate_controls.py`. |
+| `gaussian_head/volumetric/train/` | Capture loading, registered rest and density reconstruction, response fitting, full actor fine-tuning and stage-specific training functions. |
 | `gaussian_head/{rig,optics,losses,dataset,fit,model,train,controls,verify,studio,manifest,cli}.py` | Self-contained synthetic/quick-start pipeline, `google/GNM` v4 fitting backend, live Qt6 viewer, project manifest, and unified `gaussian-head` CLI. |
 
-## Milestones & Open Frontiers
+## What the checks establish
 
-- **Milestone 1 (Complete):** Exact bit-for-bit numerical and rendered-pixel inference parity on full-scale (~725k-Gaussian) volumetric checkpoints across all semantic controls, OpenXR-68 (including 2-eye vergence), captured dynamic takes, neutral orbits, and unmasked all-visible-Gaussian hairline/blink audits.
-- **Milestone 2 (Complete):** Full 10-stage volumetric training pipeline retained cleanly in `gaussian_head.volumetric.train` with strict train/validation split guards and zero private data in Git.
-- **Milestone 3 (Future Research Frontiers):** Pushing beyond the retained baseline toward relightable PBR-decomposed volumetric Gaussians, extreme-obliquity intraoral/canthus continuity, and native ray-traced Gaussian export.
+A frozen actor can be tested against an independent lossless reference by replaying identical registered cameras and poses. The command reports every differing frame, returns a failing status above the chosen tolerance and records source error separately. The fixed-camera audit probes geometry and compositing visibility across the full forehead band. Review the films as well. A stable silhouette alone cannot establish correct eyelid contact, gaze direction, tooth visibility or skin detail.
+
+A new fit is a separate experiment. Preserve the approved model and compare both full heads throughout each motion before promoting a candidate. A match on a retained actor does not establish reproduction of that actor from raw footage.
 
 ## Testing & Packaging
 

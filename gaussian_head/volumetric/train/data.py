@@ -34,16 +34,28 @@ class SplitSpec:
     blocks: tuple[tuple[tuple[int, int], ...], ...] = DEFAULT_BLOCKS
 
     def dyn_check(self) -> np.ndarray:
+        if not self.segments or len(self.segments) != len(self.blocks):
+            raise ValueError("Each dynamic segment needs an explicit regression block list")
+        previous = 0
+        for start, end in self.segments:
+            if start != previous or end <= start:
+                raise ValueError("Expected positive contiguous segments starting at zero")
+            previous = end
         total = self.segments[-1][1]
         mask = np.zeros(total, dtype=bool)
         for (start, end), blks in zip(self.segments, self.blocks):
             for a, b in blks:
-                assert start + a < start + b <= end
+                if not 0 <= a < b <= end - start:
+                    raise ValueError("Regression block outside its clip")
                 mask[start + a : start + b] = True
         return mask
 
     def neutral_train(self) -> np.ndarray:
-        return np.setdiff1d(np.arange(self.neutral_count), np.asarray(self.neutral_check))
+        ids = np.asarray(self.neutral_check)
+        if (self.neutral_count < 1 or len(np.unique(ids)) != len(ids)
+                or np.any(ids < 0) or np.any(ids >= self.neutral_count)):
+            raise ValueError("Invalid or duplicate neutral regression indices")
+        return np.setdiff1d(np.arange(self.neutral_count), ids)
 
     @staticmethod
     def stereo_train(valid: np.ndarray) -> np.ndarray:
@@ -71,6 +83,26 @@ class CaptureDatasetPaths:
     split: SplitSpec = field(default_factory=SplitSpec)
 
 
+def read_motion(path: Path, dyn_size: int) -> np.ndarray:
+    """Load forward flow and confidence, tolerating one unused terminal slot."""
+    return read_flow_grids(path, dyn_size - 1, terminal_slot=True)
+
+
+def read_flow_grids(path: Path, count: int, *, terminal_slot: bool = False) -> np.ndarray:
+    """Read a finite [dx, dy, confidence] grid per observation or transition."""
+    data = np.load(path, mmap_mode="r", allow_pickle=False)
+    if (data.ndim != 4 or len(data) not in (count, count + int(terminal_slot))
+            or data.shape[1:3] != (180, 180) or data.shape[3] < 3
+            or not np.issubdtype(data.dtype, np.floating)):
+        raise ValueError(f"Expected {count} flow and confidence grids at 180 x 180")
+    flow = data[:count, ..., :3]
+    for start in range(0, len(flow), 64):
+        block = np.asarray(flow[start:start + 64], dtype=np.float32)
+        if not np.isfinite(block).all() or (block[..., 2] < 0).any() or (block[..., 2] > 1).any():
+            raise ValueError("Expected finite motion and confidence in [0, 1]")
+    return flow
+
+
 class CaptureSequence:
     """Unified camera, landmark, observation, and frame table for dynamic, held, and neutral views."""
 
@@ -88,6 +120,13 @@ class CaptureSequence:
         self.meas = [dict(np.load(paths.measure_dir / f"{s}.npz")) for s in meas_names]
         m = self.meas
         self.dyn_size = self.split.segments[-1][1]
+        if len(m[0]["camera"]) != self.dyn_size:
+            raise ValueError("Dynamic registration count disagrees with the capture split")
+        for obs, images in zip(m[1:], self.held[1:], strict=True):
+            ids = obs["index"]
+            if (ids.shape != (len(obs["camera"]),) or not np.issubdtype(ids.dtype, np.integer)
+                    or np.any((ids < 0) | (ids >= len(images))) or len(np.unique(ids)) != len(ids)):
+                raise ValueError("Invalid or repeated held view index")
         self.size = sum(len(t["camera"]) for t in m)
         self.ranges = list(self.split.segments)
         self.fits = [None] + [dict(np.load(p)) for p in paths.held_fits]
@@ -104,8 +143,10 @@ class CaptureSequence:
             )
         }
         self.check = self.observed["check"]
-        assert np.array_equal(self.check[: self.dyn_size], self.split.dyn_check())
-        assert np.allclose(self.wpi[: self.dyn_size], self.raw["W"])
+        if not np.array_equal(self.check[: self.dyn_size], self.split.dyn_check()):
+            raise ValueError("Dynamic observation labels disagree with regression split")
+        if not np.allclose(self.wpi[: self.dyn_size], self.raw["W"]):
+            raise ValueError("Dynamic observation cameras differ from registration")
 
         self.group = np.zeros(self.size, dtype=int)
         self.xy = np.zeros((self.size, len(self.pts), 2), "f")
@@ -117,7 +158,8 @@ class CaptureSequence:
         for j, t in enumerate(m[1:], 1):
             stop = start + len(t["index"])
             sel = t["index"].astype(int)
-            assert np.allclose(self.fits[j]["W"][sel], self.wpi[start:stop])
+            if not np.allclose(self.fits[j]["W"][sel], self.wpi[start:stop]):
+                raise ValueError(f"Held observation cameras differ from fit {j}")
             self.ranges.append((start, stop))
             self.xy[start:stop] = self.glr[f"stereo{j}_xy"][sel]
             self.sigma[start:stop] = self.glr[f"stereo{j}_sig"][sel]
@@ -190,7 +232,9 @@ class TrainingSamples:
 
         self.observed = support
         timing_path = S.paths.motion_dir / "timing.npy"
-        self.dis = T(np.load(timing_path, "r").astype("f")[:, :, :, :3], device=self.dev) if timing_path.is_file() else None
+        self.dis = None
+        if timing_path.is_file():
+            self.dis = T(read_motion(timing_path, S.dyn_size).astype("f"), device=self.dev)
         coords = torch.arange(2, 720, 4, dtype=torch.float32, device=self.dev)
         self.xx = torch.stack(torch.meshgrid(coords, coords, indexing="xy"), dim=-1)
 
@@ -207,7 +251,9 @@ class TrainingSamples:
         self.lips = T(support["lip_xy"], device=self.dev)
         self.eyes_ok = T(support["eye_conf"], device=self.dev)
         if S.size > S.dyn_size:
-            self.seal[S.dyn_size : min(S.size, S.dyn_size + 78)] = 1.0
+            # Only the first held set is the calibrated closed-lid witness.
+            first_held_end = S.ranges[len(S.split.segments)][1]
+            self.seal[S.dyn_size:first_held_end] = 1.0
 
     def sample(self, rng: np.random.Generator) -> list[int]:
         k = int(rng.choice(10, p=[0.046, 0.067, 0.043, 0.043, 0.126, 0.154, 0.152, 0.143, 0.136, 0.09]))
@@ -278,10 +324,8 @@ class TrainingSamples:
         return self.e[i], self.g[i], self.W[i], self.K[i]
 
     def verify(self, i: int) -> None:
-        if i < self.S.size:
-            assert not self.S.check[i], f"Held-out validation frame {i} requested during training"
-        else:
-            assert i in self.neutral, f"Held-out neutral view {i} requested during training"
+        if i < 0 or (self.S.check[i] if i < self.S.size else i not in self.neutral):
+            raise ValueError(f"Non-training observation {i} requested during training")
 
 
 class FineTrainingSamples(TrainingSamples):

@@ -1,6 +1,6 @@
-"""Complete multi-stage volumetric Gaussian head training pipeline.
+"""Volumetric Gaussian head training from external geometry, calibrations and registered captures.
 
-Stages (in canonical execution order):
+Stage families (a coverage scan needs an initial fitted response):
   1. Free-space multiview 3DGS + SH3 reconstruction (freespace.py)
   2. GNM surface attachment + volumetric hair/ear separation (freespace.py)
   3. Canonical rest field + neutral adjoint subdivision + mobile recombination (canonical_stage.py)
@@ -25,7 +25,9 @@ from .canonical_stage import (
     train_detail_rest,
     transfer_response_weights,
 )
+from .capture import RegisteredCapture, training_windows
 from .data import CaptureDatasetPaths, CaptureSequence, FineTrainingSamples, SplitSpec, TrainingSamples
+from .finetune import fit_surface
 from .freespace import (
     attach_to_gnm_mesh,
     separate_hair_ears_and_resample_skin,
@@ -49,6 +51,7 @@ from .losses import (
     robust,
     sobel_edge_loss,
 )
+from .reconstruct import fit_rest, grow_dense, refine_dense
 from .register import register_temporal_tracks
 from .stages import (
     train_articulate,
@@ -80,7 +83,9 @@ __all__ = [
     "CaptureSequence",
     "FineTrainingSamples",
     "PIPELINE_STAGES",
+    "RegisteredCapture",
     "SplitSpec",
+    "training_windows",
     "TrainingSamples",
     "at_rate",
     "attach_to_gnm_mesh",
@@ -90,9 +95,12 @@ __all__ = [
     "calibrate_actor_controls",
     "contribution_map",
     "deploy_hair_sh_patch",
+    "fit_rest",
+    "fit_surface",
     "freespace_crit",
     "fullres_dssim",
     "glr729_reprojection_loss",
+    "grow_dense",
     "grow_motion_aware_density",
     "make_optimizer",
     "nn_clip",
@@ -100,6 +108,7 @@ __all__ = [
     "percept",
     "radius_loss",
     "recombine_mobile_rest",
+    "refine_dense",
     "register_temporal_tracks",
     "robust",
     "scan_motion_coverage",

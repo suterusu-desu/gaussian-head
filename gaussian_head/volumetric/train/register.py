@@ -16,7 +16,7 @@ import torch.nn.functional as F
 from ..base_rig import OfficialGNMRig, rodrigues, upper_basis
 from ..context import AssetContext
 from ..raster import T as _to_tensor
-from .data import CaptureSequence
+from .data import CaptureSequence, read_flow_grids, read_motion
 
 
 def _rho(x: torch.Tensor, t: float = 1.0) -> torch.Tensor:
@@ -55,7 +55,7 @@ def register_temporal_tracks(
     T = lambda a: _to_tensor(a, device=dev)
 
     r = OfficialGNMRig(ctx, device=dev)
-    r.B_exp = upper_basis(r)
+    r.B_exp = upper_basis(r, ctx.resolve_subject())
     B = r.B_exp.reshape(383, -1, 3)
 
     out = Path(out_dir)
@@ -127,7 +127,9 @@ def register_temporal_tracks(
     base_e = T(prev["e"]).clamp(-scale, scale)
     init_uv = proj(eval_points(base_e), initialW)
 
-    flow = T(np.load(flow_npy, "r").astype("f"))
+    # Each entry is a rendered-to-source residual for one camera, including held views.
+    # Unlike timing flow there can be no missing final entry.
+    flow = T(read_flow_grids(Path(flow_npy), N).astype("f"))
     pairs = _sample_flow(flow, init_uv[:, :A_cnt])
     del flow
     support = T((G["skin_exterior"] | G["ears"])[candidates].astype("f"))
@@ -143,8 +145,8 @@ def register_temporal_tracks(
     for _, end in seq.split.segments[:-1]:
         valid_links[end - 1] = 0.0
 
-    timing = T(np.load(timing_npy, "r").astype("f"))
-    optical = _sample_flow(timing[:-1], fs[: dyn_n - 1])
+    timing = T(read_motion(Path(timing_npy), dyn_n).astype("f"))
+    optical = _sample_flow(timing, fs[: dyn_n - 1])
     del timing
     motion = optical[:, :, :2]
     link = optical[:, :, 2].square() * valid_links[:, None] * support[None, : len(p)]

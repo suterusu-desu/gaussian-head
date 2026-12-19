@@ -1,6 +1,6 @@
 """Stage 3-4: Canonical volumetric rest field, adjoint subdivision, mobile recombination, and motion-aware growth.
 
-Exact port of canonical.py, detail.py, mobile.py, coverage_scan.py, and density.py:
+Neutral and dynamic rest-field fitting:
 - Seeds volumetric rest field from surface-bound avatar while restoring full free-space volumetric hair anisotropy.
 - Computes exact transmittance-weighted color-compositing adjoints to allocate subdivision capacity strictly where
   measured photometric and high-frequency error lands (neutral and dynamic motion-aware passes).
@@ -11,7 +11,6 @@ Exact port of canonical.py, detail.py, mobile.py, coverage_scan.py, and density.
 from __future__ import annotations
 
 from pathlib import Path
-import time
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -20,7 +19,7 @@ import torch.nn.functional as F
 
 from ..base_rig import quat_to_rotmat, rotmat_to_quat
 from ..raster import C0, T, project, read_rest, save_torch, shade
-from .data import CaptureSequence, SplitSpec, TrainingSamples
+from .data import SplitSpec, TrainingSamples
 from .losses import at_rate, band, make_optimizer, percept, radius_loss
 
 
@@ -36,16 +35,23 @@ def seed_canonical(base_avatar, orig_field_npz: Path | None = None, restore_hair
     o = base_avatar.op_logit.sigmoid()
     c = base_avatar.sh0[:, 0] * C0
     H = base_avatar.shN.detach().clone()
-    if restore_hair and orig_field_npz is not None:
-        orig = np.load(orig_field_npz)
-        h = base_avatar.part_id == 1
-        n = int(orig["count"])
-        assert int(h.sum()) == len(orig["x"]) - n
-        old = T(orig["x"][n:], device=x.device)
-        dist = (x[h] - old).norm(dim=1)
-        assert dist.median() < 1.0
-        for arr, key in zip([x, q, s, o, c, H], "xqsocH"):
-            arr[h] = T(orig[key][n:], device=x.device)
+    if restore_hair:
+        if orig_field_npz is None:
+            raise ValueError("Hair restoration requires the attached free-space field archive")
+        with np.load(orig_field_npz, allow_pickle=False) as orig:
+            h = base_avatar.part_id == 1
+            n = int(orig["count"])
+            count = int(h.sum())
+            if n < 0 or count == 0 or count != len(orig["x"]) - n:
+                raise ValueError("Inconsistent free-space hair population")
+            old = T(orig["x"][n:], device=x.device)
+            if not (x[h] - old).norm(dim=1).median() < 1.0:
+                raise ValueError("Free-space hair does not match the registered actor")
+            for arr, key in zip([x, q, s, o, c, H], "xqsocH"):
+                source = T(orig[key][n:], device=x.device)
+                if source.shape != (count, *arr.shape[1:]) or not source.isfinite().all():
+                    raise ValueError(f"Invalid free-space hair values for {key}")
+                arr[h] = source
     return x, q, s, o, c, H
 
 
@@ -127,6 +133,7 @@ def train_canonical_rest(
             with torch.no_grad():
                 x.clamp_(x0 - trust, x0 + trust)
                 q.copy_(F.normalize(q, dim=-1))
+        print("canonical", ep, len(train_ids), "frames", flush=True)
         save_torch(
             dest / "rest.pt",
             **dict(zip("xqsocH", [t.detach() for t in field()])),
@@ -182,6 +189,8 @@ def subdivide_neutral(X, parents, part_id, merit, total, ratio: float = 1.0, all
             continue
         rank = merit[idx] * (longest[idx].clamp(0.2, 1.3) ** 0.2)
         ids.append(idx[rank.topk(min(int(num * ratio), len(rank))).indices])
+    if not ids:
+        return X, parents
     k = torch.cat(ids)
     axis3 = F.one_hot(axis[k], 3).float()
     off = (quat_to_rotmat(q[k]) @ (s[k] * axis3).unsqueeze(2)).squeeze(2)
@@ -245,7 +254,8 @@ def train_detail_rest(
 
     rates = [(x, 0.0055), (q, 0.0012), (ls, 0.006), (op, 0.024), (c, 0.0058), (H, 0.00058)]
     adam = make_optimizer(rates)
-    sharp = np.array([i for i in range(min(26, len(W_np))) if i not in split.neutral_check], dtype=int)
+    priority = [*range(26), 0, 0, 1, 1, 2, 3, 4, 5, 10, 14, 20]
+    sharp = np.array([i for i in priority if i in ids], dtype=int)
 
     for ep in range(1, epochs + 1):
         at_rate(adam, max(0.055, 0.5 + 0.5 * np.cos(np.pi * (ep - 1) / epochs)))
@@ -265,6 +275,7 @@ def train_detail_rest(
             with torch.no_grad():
                 x.clamp_(x0 - trust, x0 + trust)
                 q.copy_(F.normalize(q, dim=-1))
+        print("detail", ep, len(schedule), "frames", len(x), "splats", flush=True)
         save_torch(
             out / "rest.pt",
             **dict(zip("xqsocH", [t.detach() for t in field()])),
@@ -284,7 +295,8 @@ def recombine_mobile_rest(base_avatar, detail_rest_pt: str | Path, out_dir: str 
     z = seed_canonical(base_avatar, orig_field_npz=None, restore_hair=False)
     n = len(base_avatar.binding)
     array, p, eps = read_rest(detail_rest_pt, device=base_avatar.binding.device)
-    assert torch.equal(p[:n], torch.arange(n, device=p.device))
+    if not torch.equal(p[:n], torch.arange(n, device=p.device)):
+        raise ValueError("The detailed field must retain the ordered stage-two parent prefix")
     ids = base_avatar.part_id.cpu().numpy()
     edge = np.concatenate([np.concatenate(u) for u in r.eye_rims])
     epoints = r.V_rest_np[edge]
@@ -320,9 +332,12 @@ def scan_motion_coverage(net, samples: TrainingSamples, out_dir: str | Path, ski
     """Accumulate per-Gaussian transmittance-weighted error across training poses and occlusion."""
     S = samples.S
     A = net.A
-    stats = torch.zeros(10, len(A.x), 8, device=A.x.device)
-    for k in range(10):
+    if skip < 1:
+        raise ValueError("skip must be positive")
+    stats = torch.zeros(len(S.ranges) + 1, len(A.x), 8, device=A.x.device)
+    for k in range(len(stats)):
         frames = S.split.neutral_train()[:: 2 * skip] + S.size if k == 0 else S.training(k)[::skip]
+        print("scan", k, len(frames), "registered frames", flush=True)
         for i in frames:
             samples.verify(i)
             e, g, W, K = samples.args(i)
@@ -386,7 +401,8 @@ def grow_motion_aware_density(net, visibility_pt: str | Path, dest_dir: str | Pa
 
     k = torch.cat(children)
     four = torch.cat(cross)
-    assert len(k.unique()) == len(k)
+    if len(k.unique()) != len(k):
+        raise ValueError("Overlapping growth regions would subdivide a parent twice")
     parent = torch.cat((torch.arange(len(p), device=p.device), k, four, four))
 
     sigma = 0.742
@@ -431,14 +447,16 @@ def grow_motion_aware_density(net, visibility_pt: str | Path, dest_dir: str | Pa
 def transfer_response_weights(parent: torch.Tensor, src, dest):
     """Transfer regional Response parameters from a base topology to a densified child topology."""
     a, b = src.A, dest.A
-    assert torch.equal(a.parent[parent], b.parent)
+    if (parent.shape != b.parent.shape or parent.dtype != torch.long or (parent < 0).any()
+            or (parent >= len(a.parent)).any() or not torch.equal(a.parent[parent], b.parent)):
+        raise ValueError("The dense origin map does not match the source and destination rest fields")
 
     def corr(old, new):
         loc = torch.full((len(a.x),), -1, device=a.x.device, dtype=torch.long)
         loc[old] = torch.arange(len(old), device=loc.device)
         return loc[parent[new]]
 
-    for x_part, y_part in zip(src.parts, dest.parts):
+    for x_part, y_part in zip(src.parts, dest.parts, strict=True):
         y_part.mapper.load_state_dict(x_part.mapper.state_dict())
         rows = torch.full((len(a.r.V_rest),), -1, device=a.x.device, dtype=torch.long)
         rows[x_part.vertices] = torch.arange(len(x_part.vertices), device=a.x.device)
@@ -452,9 +470,11 @@ def transfer_response_weights(parent: torch.Tensor, src, dest):
         y_part.detail.copy_(val.flatten(1))
     dest.appearance.load_state_dict(src.appearance.state_dict())
     eye = corr(a.globe, b.globe)
-    assert (eye >= 0).all()
+    if (eye < 0).any():
+        raise ValueError("Missing globe ancestor in the source field")
     dest.eyeshine.copy_(src.eyeshine[:, eye])
     ids = corr(src.iw, dest.iw)
-    assert (ids >= 0).all()
+    if (ids < 0).any():
+        raise ValueError("Missing oral or ocular ancestor in the source field")
     dest.inner.copy_(src.inner[ids])
     return dest

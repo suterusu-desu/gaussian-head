@@ -120,7 +120,7 @@ class AssetContext:
             p = Path(v).expanduser()
             cal[str(k)] = p if p.is_absolute() else (asset_root / p).resolve()
 
-        return cls(
+        ctx = cls(
             asset_root=asset_root,
             checkpoint=opt_path("checkpoint"),
             actions=opt_path("actions"),
@@ -137,6 +137,31 @@ class AssetContext:
             verify_data_hashes=bool(raw.get("verify_data_hashes", True)),
             verify_code_hashes=bool(raw.get("verify_code_hashes", False)),
         )
+
+        if "asset_hashes" in raw:
+            ctx._verify_bundle(raw)
+        return ctx
+
+    def _verify_bundle(self, raw: dict[str, Any]) -> None:
+        if not self.verify_data_hashes:
+            raise ValueError("Bundle validation cannot be disabled")
+        assets = [self.checkpoint, self.actions, self.stage2, self.rest_field, self.subject,
+                  self.rest_mesh, self.landmarks, self.openxr_map, *self.calibration.values()]
+        paths = [p for p in assets if p is not None]
+        hashes = raw["asset_hashes"]
+        if not hashes or set(hashes) != {p.name for p in paths} or len(hashes) != len(paths):
+            raise ValueError("Incomplete asset inventory")
+        for p in paths:
+            if p.resolve().parent != self.asset_root or file_sha256(p) != hashes[p.name]:
+                raise ValueError(f"Asset mismatch for {p.name}")
+        if file_sha256(self.resolve_gnm_model()) != raw.get("gnm_hash"):
+            raise ValueError("Expected the GNM model used at packaging")
+        groups = self.resolve_vertex_groups_dir()
+        if groups is None:
+            raise ValueError("Set GAUSSIAN_HEAD_VERTEX_GROUPS to the GNM fitter vertex groups directory")
+        found = {p.name: file_sha256(p) for p in groups.glob("*.npz")}
+        if not found or found != raw.get("vertex_group_hashes"):
+            raise ValueError("GNM vertex group set mismatch")
 
     def resolve_gnm_model(self) -> Path:
         if self.gnm_model is not None and self.gnm_model.is_file():
@@ -196,6 +221,9 @@ class AssetContext:
     def resolve_vertex_groups_dir(self) -> Path | None:
         if self.vertex_groups_dir is not None and self.vertex_groups_dir.is_dir():
             return self.vertex_groups_dir
+        env = os.environ.get("GAUSSIAN_HEAD_VERTEX_GROUPS")
+        if env and Path(env).expanduser().is_dir():
+            return Path(env).expanduser()
         if self.asset_root is not None:
             for rel in (
                 "vertex_groups",

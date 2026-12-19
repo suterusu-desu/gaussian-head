@@ -1,7 +1,7 @@
 """Stage 6-9: Volumetric Response, Refined, Articulate, Dental, Ocular, Surface, Strain, Jowl, and Cervical trainers.
 
-Retains the exact staged training loops, loss terms, sampling schedules, contact regularizers,
-and checkpoint interfaces from the complete working volumetric pipeline without approximations.
+Each experimental stage consumes a calibrated parent. These individual objectives are
+distinct from continuing to train an already deployed, fully assembled model.
 """
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ import torch.nn.functional as F
 from ..context import AssetContext
 from ..eyelids import mount_palpebral
 from ..loader import restore_volumetric_model
-from ..material import Material
+from ..material import Footprint, Material
 from ..optics import (
     attach_lens,
-    integrate,
     mount_incident,
     mount_pigment,
+    Sclera,
     mount_pupil_light,
     mount_scatter,
     mount_window,
@@ -35,14 +35,15 @@ from ..skin_neck import (
     Cervical,
     Jowl,
     Limit,
+    Mentalis,
     Strain,
     Surface,
     bind_body,
     cervical_region,
     jowl_region,
     load_torso_angles,
+    jowl_active,
 )
-from ..stage import VolumetricStage
 from .canonical_stage import transfer_response_weights
 from .data import CaptureSequence, FineTrainingSamples, TrainingSamples
 from .losses import at_rate, bbox, nn_clip, percept, radius_loss, robust
@@ -81,6 +82,9 @@ def train_response(
     adam = torch.optim.Adam(groups, eps=1.0e-9, fused=(dev.type == "cuda"))
 
     n = 0
+    start = time.perf_counter()
+    fitted = []
+    print("response", len(net.A.x), "gaussians", steps, "steps", flush=True)
     while n < steps:
         prior = None
         for i in D.sample(rng):
@@ -95,12 +99,20 @@ def train_response(
                 loss = loss + temporal * D.timing(i, prior, mismatch)
             prior = mismatch.detach()
             (loss + reg).backward()
-            nn_clip(net)
+            norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 0.28, foreach=True, error_if_nonfinite=True)
             adam.step()
             n += 1
+            fitted.append(i)
+            if n in (1, steps) or n % 100 == 0:
+                print(f"{n}/{steps} frame {i} photo {loss.item():.7f} reg {reg.item():.7f}"
+                      f" grad {norm.item():.6f} elapsed {time.perf_counter() - start:.1f}s", flush=True)
             if n >= steps:
                 break
     net.write(out / "response.pt", n)
+    report = dict(source=net.A.source, gaussians=len(net.A.x), init=init_ckpt is not None, rate=rate,
+                  steps=n, seed=seed, temporal=temporal, compact=compact, unique_indices=len(set(fitted)),
+                  fitted_indices=fitted)
+    (out / "fit.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     return out / "response.pt"
 
 
@@ -112,6 +124,7 @@ def train_refined(
     out_dir: str | Path,
     *,
     dense_origin_pt: str | Path | None = None,
+    dense_context: AssetContext | None = None,
     dense_source_tag: str = "dense1",
     steps: int = 7200,
     rate: float = 1.0,
@@ -127,18 +140,29 @@ def train_refined(
 
     with torch.no_grad():
         src = restore_volumetric_model(ctx, init_ckpt, device=dev)
+        if isinstance(src, Articulate) or (dense_origin_pt is not None and isinstance(src, Refined)):
+            raise ValueError("Use a base response for density transfer or an intermediate Refined model to resume")
         if dense_origin_pt is not None:
-            A = Material(ctx, source=dense_source_tag, device=dev)
+            A = Material(dense_context or ctx, source=dense_source_tag, device=dev)
             parent = torch.load(dense_origin_pt, map_location=dev, weights_only=True)["src"]
             net = transfer_response_weights(parent, src, Refined(A, compact=src.compact))
-        else:
+        elif isinstance(src, Refined):
             net = src
+        else:
+            # A cold response trained on the dense rest needs the same transfer
+            # as a densified parent, with an identity correspondence map.
+            net = transfer_response_weights(
+                torch.arange(len(src.A.x), device=dev), src, Refined(src.A, compact=src.compact)
+            )
 
     D = FineTrainingSamples(seq, driver, dev=dev)
     groups = [dict(params=params, lr=lr, start=lr) for params, lr in net.groups()]
     opt = torch.optim.Adam(groups, eps=1.0e-9, fused=(dev.type == "cuda"))
 
     n = 0
+    start = time.perf_counter()
+    fitted = []
+    print("refine", len(net.A.x), "gaussians", steps, "steps", flush=True)
     while n < steps:
         prev = None
         for i in D.sample(rng):
@@ -168,11 +192,18 @@ def train_refined(
             prev = (mismatch.detach(), uv.detach())
 
             (loss + reg).backward()
-            nn_clip(net)
+            norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 0.28, foreach=True, error_if_nonfinite=True)
             opt.step()
+            fitted.append(i)
+            if n in (1, steps) or n % 100 == 0:
+                print(f"{n}/{steps} frame {i} photo {loss.item():.7f} reg {reg.item():.7f}"
+                      f" grad {norm.item():.6f} elapsed {time.perf_counter() - start:.1f}s", flush=True)
             if n >= steps:
                 break
     net.write(out / "response.pt", n)
+    report = dict(source=net.A.source, gaussians=len(net.A.x), rate=rate, steps=n, seed=seed,
+                  unique_indices=len(set(fitted)), fitted_indices=fitted)
+    (out / "fit.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     return out / "response.pt"
 
 
@@ -333,6 +364,41 @@ def train_dental(
     return out / "response.pt"
 
 
+@torch.no_grad()
+def _frozen_parent(ctx, checkpoint, dev):
+    """Retain an eager optical path without injecting later live controller hooks."""
+    net = restore_volumetric_model(ctx, checkpoint, device=dev).eval()
+    if not isinstance(net, Dental) or net.fmt.get("cervical") or net.fmt.get("extensions"):
+        raise ValueError("Use an intermediate dental parent. Complete actors use fit_surface.")
+    net.requires_grad_(False)
+    net.A.footprint = Footprint(net.A)
+    return net
+
+
+def _mount_training_pigment(net):
+    """Attach measured iris and sclera evidence instead of an untrained placeholder."""
+    ctx = net.A.ctx
+    source = ctx.resolve_calibration("ocular_pigment")
+    beam = ctx.resolve_calibration("ocular_beam", "diopter/illumination/beam.npz")
+    trust = ctx.resolve_calibration("ocular_beam_trust", "ocular/dense/beam_trust.npz")
+    mount_pigment(net)
+    r = net.reflection
+    r.scleral = Sclera(net.A, net.lens, prepare=False, learnable=True)
+    with np.load(source, allow_pickle=False) as data, np.load(beam, allow_pickle=False) as b, np.load(
+        trust, allow_pickle=False
+    ) as reliability, torch.no_grad():
+        if not np.array_equal(data["ids"], net.A.globe.cpu().numpy()):
+            raise ValueError("Optical witness order differs from the active field")
+        for param, value in [(r.pigment.measured, data["measured"]), (r.beam.correction, b["coeff"]),
+                             (r.beam.factor, reliability["factor"])]:
+            if param.shape != value.shape or not np.isfinite(value).all():
+                raise ValueError("Optical calibration shape or values are invalid")
+            param.copy_(torch.as_tensor(value))
+        r.light.zero_()
+        r.angular[-1].weight.mul_(0.32)
+        r.angular[-1].bias.mul_(0.32)
+
+
 def train_ocular_cornea(
     ctx: AssetContext,
     seq: CaptureSequence,
@@ -353,8 +419,9 @@ def train_ocular_cornea(
     out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(device)
 
-    stage = VolumetricStage(ctx, checkpoint=init_ckpt, graph=True, fade=False, raw_eye=True, integrate=True, base=0, torso=False, accelerate=False, reuse=False, device=dev, verbose=False)
-    net = stage.net
+    net = _frozen_parent(ctx, init_ckpt, dev)
+    net.A.physical_eye = True
+    net.raw_eye = True
     if not hasattr(net, "lens"):
         attach_lens(net)
     if mount_full_optics:
@@ -365,7 +432,7 @@ def train_ocular_cornea(
         if not net.fmt.get("palpebral"):
             mount_palpebral(net)
         if not net.fmt.get("pigment"):
-            mount_pigment(net)
+            _mount_training_pigment(net)
         if not net.fmt.get("angular_integral"):
             mount_incident(net)
         if not net.fmt.get("scatter"):
@@ -374,16 +441,19 @@ def train_ocular_cornea(
             mount_pupil_light(net)
 
     D = TrainingSamples(seq, driver, dev=dev)
-    E_np, G_np = seq.data(driver)
-    W_np, _ = seq.cameras(driver)
-    ctrl = np.vstack([E_np, np.zeros((seq.split.neutral_count, 383), "f")])
-    gaze = np.vstack([G_np, np.zeros((seq.split.neutral_count, 2), "f")])
-    views = np.vstack([W_np, seq.scene["W"]])
-
     net.requires_grad_(False)
     groups = net.lens.groups() + [(ps, 0.56 * lr) for ps, lr in net.reflection.groups()]
     if hasattr(net.lens, "calibrate"):
         groups += net.lens.calibrate.groups()
+    if mount_full_optics:
+        r = net.reflection
+        groups = [(params, lr) for params, lr in groups if params[0] is not r.light]
+        groups += [
+            ([r.pigment.adjust], 0.017), (list(r.pigment.light.parameters()), 0.0037),
+            ([r.pigment.spectrum], 0.013), ([r.scleral.logit], 0.0051),
+            ([r.beam.correction], 0.00031), ([r.incident.param], 0.003),
+            (list(r.scatter.parameters()), 0.001),
+        ]
     if hasattr(net, "lid_field"):
         lid = net.lid_field
         groups += [([lid.common], 0.014), ([lid.response], 0.007), (list(lid.mapper.parameters()), 0.0024)]
@@ -399,8 +469,7 @@ def train_ocular_cornea(
         at_rate(opt, rate * min(0.42 + n / 150.0, 1.0) * (0.15 + 0.85 * (0.5 + 0.5 * np.cos(np.pi * n / steps))))
         opt.zero_grad(set_to_none=True)
         with torch.no_grad():
-            stage.field(ctrl[i], gaze[i], views[i])
-            x, cov, o, c, V = (t.detach().clone() for t in stage.cached)
+            (x, cov, o, c), _, _, V, _ = net.field(D.e[i], D.g[i], D.W[i])
         W, K = D.W[i], D.K[i]
         (x, cov, o, c), reg = net.lens(x, cov, o, c, V, W)
         if hasattr(net, "lid_field"):
@@ -408,10 +477,7 @@ def train_ocular_cornea(
             reg = reg + lreg
         c, rreg = net.reflection(x, V, W, c)
         reg = reg + rreg
-        if net.fmt.get("angular_integral"):
-            y = integrate((x, cov, o, c), W, K, net.A.bg, 720, net.A.eps, net.reflection.idx, net.reflection.packet)[0]
-        else:
-            y = project(x, None, None, o, c, W, K, net.A.bg, 720, net.A.eps, cov=cov)[0]
+        y = net.raster((x, cov, o, c), W, K, 720)[0]
         z = D.target(i)
         b = D.box[i][0] if i < seq.size else (slice(0, 720), slice(0, 720))
         loss = percept(y[b], z[b]) + 2.7 * radius_loss(y[b], z[b])
@@ -443,20 +509,18 @@ def train_surface_skin(
     out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(device)
 
-    st = VolumetricStage(ctx, checkpoint=init_ckpt, surface_cache=True, fade=False, integrate=True, base=0, torso=False, accelerate=False, reuse=False, device=dev, verbose=False)
-    net = st.net
-    net.requires_grad_(False)
-    net.finish = Surface(st.A, variant)
+    net = _frozen_parent(ctx, init_ckpt, dev)
+    if hasattr(net, "finish"):
+        raise ValueError("Surface creation expects a parent without a finish")
+    net.A.record_surface = True
+    net.defer_aperture = True
+    net.finish = Surface(net.A, variant)
     net.fmt["finish"] = variant
-
     D = TrainingSamples(seq, driver, dev=dev)
-    E_np, G_np = seq.data(driver)
-    W_np, _ = seq.cameras(driver)
-    ctls = np.vstack([E_np, np.zeros((seq.split.neutral_count, 383), "f")])
-    gaze = np.vstack([G_np, np.zeros((seq.split.neutral_count, 2), "f")])
-    W_cpu = np.vstack([W_np, seq.scene["W"]])
-
-    opt = torch.optim.Adam([dict(params=ps, lr=r, start=r) for ps, r in net.finish.groups()], eps=1.0e-9, fused=(dev.type == "cuda"))
+    skin = net.finish
+    groups = [(skin.shading, 0.018), (skin.adjust, 0.011), (skin.lobes, 0.008), (skin.state, 0.008)]
+    opt = torch.optim.Adam([dict(params=[p], lr=r, start=r) for p, r in groups],
+                           eps=1.0e-9, fused=(dev.type == "cuda"))
     valid = np.flatnonzero(~seq.check)
 
     for n in range(1, steps + 1):
@@ -465,13 +529,13 @@ def train_surface_skin(
         D.verify(i)
         opt.zero_grad(set_to_none=True)
         with torch.no_grad():
-            st.field(ctls[i], gaze[i], W_cpu[i])
-            x, S_cov, o, c, V, L, Q = (t.detach().clone() for t in st.cached)
+            (x, S_cov, o, c), _, _, V, _ = net.field(D.e[i], D.g[i], D.W[i])
+            L, Q = net.A.deformed_support, net.A.tangent_frame
         W, K = D.W[i], D.K[i]
         x, S_cov, o, c, reg = net.finish(x, S_cov, o, c, W, L, Q)
         if hasattr(net, "aperture"):
             x, S_cov, _ = net.aperture(V, x, S_cov)
-        y = project(x, None, None, o, c, W, K, net.A.bg, 720, net.A.eps, cov=S_cov)[0]
+        y = net.raster((x, S_cov, o, c), W, K, 720)[0]
         z = D.target(i)
         loss = percept(y, z) + 2.5 * radius_loss(y, z) + reg
         loss.backward()
@@ -502,17 +566,16 @@ def train_strain(
     out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(device)
 
-    st = VolumetricStage(ctx, checkpoint=init_ckpt, fade=False, integrate=True, base=0, torso=False, accelerate=False, reuse=False, device=dev, verbose=False)
-    st.net.requires_grad_(False)
-    strain = Strain(st.A, st.net.tissue, rank)
-    pts = st.A.x[strain.ids].cpu().numpy()
+    parent = _frozen_parent(ctx, init_ckpt, dev)
+    strain = Strain(parent.A, parent.tissue, rank)
+    pts = parent.A.x[strain.ids].cpu().numpy()
     _, nn = cKDTree(pts).query(pts, k=7)
     strain.neighbors = T(nn[:, 1:], device=dev).long()
 
     D = TrainingSamples(seq, driver, dev=dev)
-    E_np, G_np = seq.data(driver)
-    W_np, _ = seq.cameras(driver)
-    opt = torch.optim.Adam([dict(params=p, lr=r, start=r) for p, r in strain.groups()], eps=1.0e-9, fused=(dev.type == "cuda"))
+    groups = [([strain.spline], 0.0082), ([strain.texture], 0.016), (list(strain.mapper.parameters()), 0.0011)]
+    opt = torch.optim.Adam([dict(params=p, lr=r, start=r) for p, r in groups],
+                           eps=1.0e-9, fused=(dev.type == "cuda"))
     valid = np.flatnonzero(~seq.check)
 
     for n in range(1, steps + 1):
@@ -522,17 +585,17 @@ def train_strain(
         D.verify(i)
         opt.zero_grad(set_to_none=True)
         with torch.no_grad():
-            frozen = tuple(t.detach().clone() for t in st.field(E_np[i], G_np[i], W_np[i]))
+            frozen = parent.field(D.e[i], D.g[i], D.W[i])[0]
         (x, C, o, c), reg, _ = strain(*frozen, D.e[i, :200])
-        y = project(x, None, None, o, c, D.W[i], D.K[i], st.A.bg, 720, st.A.eps, cov=C)[0]
+        y = parent.raster((x, C, o, c), D.W[i], D.K[i], 720)[0]
         loss = percept(y, D.target(i)) + 3.25 * radius_loss(y, D.target(i)) + reg
         loss.backward()
         nn_clip(strain)
         opt.step()
 
-    weights = dict(st.net.state_dict())
+    weights = dict(parent.state_dict())
     weights.update({"strain." + k: v for k, v in strain.state_dict().items()})
-    save_torch(out / "response.pt", model=dict(st.net.fmt, strain=rank), weights=weights, step=steps)
+    save_torch(out / "response.pt", model=dict(parent.fmt, strain=rank), weights=weights, step=steps)
     return out / "response.pt"
 
 
@@ -556,16 +619,16 @@ def train_jowl(
     out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(device)
 
-    st = VolumetricStage(ctx, checkpoint=init_ckpt, fade=False, integrate=True, base=0, return_vertices=True, torso=False, accelerate=False, reuse=False, device=dev, verbose=False)
-    st.net.requires_grad_(False)
-    A = st.A
+    parent = _frozen_parent(ctx, init_ckpt, dev)
+    A = parent.A
+    mentalis = ctx.resolve_calibration("mentalis_surface", "audit/silhouette/surface.npz", required=False)
+    if mentalis is not None:
+        parent.mentalis = Mentalis(A, mentalis)
     bound = Limit(A)
     net = Jowl(A, rank)
     zone = jowl_region(A.x)[:, None] * (A.part == 0)[:, None]
 
     D = TrainingSamples(seq, driver, dev=dev)
-    E_np, G_np = seq.data(driver)
-    W_np, _ = seq.cameras(driver)
     groups = [([net.kernel], 0.013), ([net.local], 0.009), (list(net.map.parameters()), 0.0012)]
     opt = torch.optim.Adam([dict(params=p, lr=r, start=r) for p, r in groups], eps=1.0e-8, fused=(dev.type == "cuda"))
     valid = np.flatnonzero(~seq.check)
@@ -577,13 +640,12 @@ def train_jowl(
         D.verify(i)
         opt.zero_grad(set_to_none=True)
         with torch.no_grad():
-            x, C, o, c = st.field(E_np[i], G_np[i], W_np[i])
-            V = st.cached[-1]
-            x, C = bound(V, x, C)
-            frozen = tuple(t.clone() for t in (V, x, C, o, c))
-        field, reg, _ = net(*frozen, regularize=True)
+            (x, C, o, c), _, _, V, _ = parent.field(D.e[i], D.g[i], D.W[i])
+            gate = jowl_active(D.e[i])
+            x, C = bound(V, x, C, gate=gate)
+        field, reg, _ = net(V, x, C, o, c, regularize=True, gate=gate)
         x, C, o, c = field
-        y, _, h, _ = project(x, None, None, o, c, D.W[i], D.K[i], A.bg, 720, A.eps, zone, cov=C)
+        y, _, h, _ = parent.raster(field, D.W[i], D.K[i], 720, zone)
         z = D.target(i)
         err = y - z
         m = (h.detach() * 1.38).clamp(0.0, 1.0)
@@ -595,9 +657,10 @@ def train_jowl(
         nn_clip(net)
         opt.step()
 
-    weights = dict(st.net.state_dict())
+    weights = dict(parent.state_dict())
     weights.update({"jowl." + k: v for k, v in net.state_dict().items()})
-    fmt = dict(st.net.fmt, jaw_material=dict(limit=True, mental=True, rank=net.rank, anchor=True))
+    fmt = dict(parent.fmt, jaw_material=dict(limit=True, mental=hasattr(parent, "mentalis"),
+                                             rank=net.rank, anchor=True))
     save_torch(out / "response.pt", model=fmt, weights=weights, step=steps)
     return out / "response.pt"
 
@@ -610,6 +673,7 @@ def train_cervical(
     out_dir: str | Path,
     *,
     track: str = "unified",
+    torso: np.ndarray | None = None,
     rank: int = 16,
     steps: int = 8450,
     rate: float = 1.0,
@@ -623,20 +687,19 @@ def train_cervical(
     out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(device)
 
-    st = VolumetricStage(ctx, checkpoint=init_ckpt, fade=False, integrate=True, base=0, return_vertices=True, torso=False, accelerate=False, reuse=False, device=dev, verbose=False)
-    st.net.requires_grad_(False)
-    collar = bind_body(st.A, track)
-    M = Cervical(st.A, rank=rank)
-    pose_np = load_torso_angles(ctx, track, n=seq.size)
+    parent = _frozen_parent(ctx, init_ckpt, dev)
+    collar = bind_body(parent.A, track)
+    M = Cervical(parent.A, rank=rank)
+    pose_np = torso if torso is not None else load_torso_angles(ctx, track, n=seq.size)
+    if pose_np.shape != (seq.size, 6) or not np.isfinite(pose_np).all():
+        raise ValueError("Expected finite six-channel torso controls for each dynamic and held view")
     P_gpu = T(pose_np, device=dev)
 
     D = TrainingSamples(seq, driver, dev=dev)
-    E_np, G_np = seq.data(driver)
-    W_np, _ = seq.cameras(driver)
     K_inf = D.K[: seq.size].clone()
     K_inf[:, 1, 2] -= 336.0
-    x_rest = st.A.x
-    zone = (cervical_region(x_rest) * (st.A.part == 0).float())[:, None]
+    x_rest = parent.A.x
+    zone = (cervical_region(x_rest) * (parent.A.part == 0).float())[:, None]
     zone = zone * (1.0 - 0.72 * ((x_rest[:, 1:2] - 148.0) / 24.0).clamp(0.0, 1.0))
 
     groups = [([M.kernel], 0.011), ([M.fine], 0.007), ([M.color], 0.008), (list(M.mapper.parameters()), 0.0011)]
@@ -650,12 +713,10 @@ def train_cervical(
         D.verify(i)
         opt.zero_grad(set_to_none=True)
         with torch.no_grad():
-            fld = st.field(E_np[i], G_np[i], W_np[i])
-            V = st.cached[-1].clone()
-            frozen = [v.clone() for v in fld]
+            frozen, _, _, V, _ = parent.field(D.e[i], D.g[i], D.W[i])
         (x, C, o, c), reg, _ = M(V, D.e[i], P_gpu[i], *frozen, regularize=True)
         x, C = collar(x, C, P_gpu[i])
-        y, alpha_im, z_mass, _ = project(x, None, None, o, c, D.W[i], K_inf[i], st.A.bg, (720, 384), st.A.eps, zone, cov=C)
+        y, alpha_im, z_mass, _ = parent.raster((x, C, o, c), D.W[i], K_inf[i], (720, 384), zone)
         ref = D.target(i)[336:, :]
         mass = z_mass.detach().clamp(0.0, 1.0)
         a_sk = ((ref[:, :, 0:1] - ref[:, :, 2:3] - 0.023) / 0.075).clamp(0.0, 1.0)
@@ -668,7 +729,7 @@ def train_cervical(
         nn_clip(M)
         opt.step()
 
-    weights = dict(st.net.state_dict())
+    weights = dict(parent.state_dict())
     weights.update({"cervical." + k: v for k, v in M.state_dict().items()})
-    save_torch(out / "response.pt", model=dict(st.net.fmt, cervical=dict(rank=M.rank)), weights=weights, step=steps)
+    save_torch(out / "response.pt", model=dict(parent.fmt, cervical=dict(rank=M.rank)), weights=weights, step=steps)
     return out / "response.pt"

@@ -1,6 +1,6 @@
 # Dataset Format & Training Guide
 
-This guide documents how to prepare a real multi-view / performance capture in the `gaussian-head.capture/1` format and train a complete volumetric 3DGS head with `google/GNM` v4.
+This guide covers capture preparation, Google GNM v4 fitting and the basic training example. To run the complete calibrated actor use [retention and replay](RETENTION.md). To continue training from a registered sequence and its attached field use [volumetric training](VOLUMETRIC_TRAINING.md).
 
 ## 1. `gaussian-head.capture/1` Directory Layout
 
@@ -84,6 +84,10 @@ gaussian-head init ./my-head --name "Head Study 01"
 
 ### Step 1 — Fit `google/GNM` v4 Expression, Identity & Gaze Tracks
 
+`fit` defaults to `--backend auto`. Real captures use GNM Prediction with 650 optimization steps by default. A generated synthetic capture uses Torch with 120 steps. On real data, explicit `--backend torch` requires measured landmarks. The only mode that generates test targets from the supplied pose is the bundled synthetic fixture.
+
+Fit one continuous take at a time so the temporal prior never bridges cuts. Use a stereo-only capture for simultaneous views sharing one expression. Retain a measured neutral subject with `--subject-basis` when fitting additional performances. Use a fresh output capture folder for each experiment since fitting writes tracks and updates its manifest. A basic fit still requires registration before it can drive a specific calibrated volumetric actor.
+
 ```powershell
 # Preferred on real human multi-view / performance captures (requires google/GNM + JAX):
 # Uses official EDGE_XXS SlidingWindowDetector + LandmarkTracker box cascade
@@ -96,11 +100,16 @@ gaussian-head fit ./my-head --capture ./my-capture --backend gnm-v4 --landmark-p
 # Uncalibrated monocular video (adds IntrinsicsFromImageSizeProcessor + GNMPnPInitializer):
 gaussian-head fit ./my-head --capture ./my-capture --backend gnm-v4 --no-calibrated-cameras --steps 650
 
+# Optional parallel CPU GLR extraction on a long take with sufficient memory:
+gaussian-head fit ./my-head --capture ./my-capture --landmark-workers 2
+
 # Zero-JAX PyTorch sequence/multi-view fitter (works with any GNMRig + landmarks):
 gaussian-head fit ./my-head --capture ./my-capture --backend torch --steps 200 --device cuda
 ```
 
 When `--backend gnm-v4` finishes, it writes `gnm_v4_fits.npz` (with `expr`, `gaze_deg`, `identity`, `openxr68`), `subject_basis.npz`, `fitter_vertex_groups.npz`, and `openxr68_to_gnm383.npz`, and registers all four in `capture.json` so `train-canonical` automatically starts from the fitted subject identity mesh and all official GNM v4 anatomical vertex groups.
+
+The default single worker uses up to 12 CPU threads per prediction model. Additional landmark workers load separate GLR models and can each require several gigabytes of memory. Parallel extraction applies to at least eight observations on CPU. It runs after the shared detector and tracker. Explicit GPU selection stays on the official processor path. Existing landmark archives are reused, so use separate capture directories for model or landmark comparisons.
 
 ### Step 2 — Stage 1 Canonical Volumetric 3DGS (`train-canonical`)
 
@@ -157,7 +166,7 @@ gaussian-head studio ./my-head \
 
 ## 4. Full 10-Stage Volumetric Training Workflow (`gaussian_head.volumetric.train`)
 
-For full-scale (~725k-Gaussian) production heads matching the full `VolumetricStage` runtime, `gaussian_head.volumetric.train` retains all 10 stages cleanly parameterized by `AssetContext` and `CaptureDatasetPaths`:
+For a registered volumetric actor use the [native training guide](VOLUMETRIC_TRAINING.md) and [replay checks](RETENTION.md). The following table maps the research stages to library functions. Individual functions may require actor-specific calibration inputs and a trained parent. The small example above does not produce all of those inputs.
 
 | Stage | Module & Entry Point | Output / Role |
 | --- | --- | --- |

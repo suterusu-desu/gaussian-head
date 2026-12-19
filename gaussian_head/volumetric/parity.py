@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import torch
 
-from .raster import T
+from .raster import T, save_png, u8
 from .scores import alma, cases, play, rotate, sustained
 
 PARITY_KEYS = (
@@ -100,6 +103,79 @@ def check_parity_thresholds(peak: dict[str, float]) -> None:
         raise AssertionError(f"Volumetric parity check failed: {peak}")
 
 
+FrameCallback = Callable[[str, float, float, np.ndarray, np.ndarray], None]
+
+
+def _observe(stage, q, res, camera=None, *, measure=True):
+    e, g, w, k = stage.prepare(q, n=res)
+    x, cov, opacity, color = stage.field(e, g, w)
+    W = stage.W
+    K = T(k, device=W.device)
+    if camera is not None and (not torch.equal(W, camera[0]) or not torch.equal(K, camera[1])):
+        raise ValueError("Camera changed during fixed-view audit")
+
+    # d(sum red)/d(red_i) is the integrated front-to-back alpha contribution
+    # of splat i. A projected radius alone also includes fully occluded points.
+    visibility = None
+    with torch.set_grad_enabled(measure):
+        c = color.detach().requires_grad_(measure)
+        image = stage.raster((x, cov, opacity, c), W, K, res)[0]
+        if measure:
+            visibility = torch.autograd.grad(image[..., 0].sum(), c)[0][:, 0].detach()
+            if not torch.isfinite(visibility).all():
+                raise ValueError("Non-finite compositing weights")
+    if not torch.isfinite(image).all() or not torch.isfinite(x).all():
+        raise ValueError("Non-finite render or position")
+    return x, visibility, u8(image), (W, K)
+
+
+def _project(x, W, K):
+    uvz = (x @ W[:3, :3].T + W[:3, 3]) @ K.T
+    return uvz[:, :2] / uvz[:, 2:]
+
+
+def _band_row(rest, posed, camera, y_min, y_max):
+    x0, v0 = rest
+    x, v = posed
+    before = (x0[:, 1] >= y_min) & (x0[:, 1] <= y_max)
+    after = (x[:, 1] >= y_min) & (x[:, 1] <= y_max)
+    active = (before | after) & ((v0 > 0) | (v > 0))
+    mm = (x[active] - x0[active]).norm(dim=1)
+    px = (_project(x[active], *camera) - _project(x0[active], *camera)).norm(dim=1)
+    if not torch.isfinite(px).all():
+        raise ValueError("Invalid projection in visible band")
+    return {
+        "visible": len(mm),
+        "entered": int((active & ~before).sum()),
+        "max_mm": float(mm.max()) if len(mm) else 0.0,
+        "max_px": float(px.max()) if len(px) else 0.0,
+        "moved_over_0_1mm": int((mm > 0.1).sum()),
+    }
+
+
+def _diff6(a, b):
+    return (6 * np.abs(a.astype(np.int16) - b)).clip(0, 255).astype(np.uint8)
+
+
+def _write_panel(directory, key, images):
+    from PIL import Image, ImageDraw
+
+    a, b, c = images
+    n = a.shape[0]
+    bar = 36
+    panel = Image.new("RGB", (3 * n, 2 * (n + bar)), (21, 24, 30))
+    draw = ImageDraw.Draw(panel)
+    pairs = ((a, b), (a, c), (b, c))
+    for i, name in enumerate(("Rest", "Half", "Peak")):
+        save_png(directory / f"{key}_{i * 10:02d}.png", images[i])
+        draw.text((i * n + 10, 10), f"{name}   /   {key}", fill="white")
+        panel.paste(Image.fromarray(images[i]), (i * n, bar))
+        label = ("Half vs rest", "Peak vs rest", "Peak vs half")[i]
+        draw.text((i * n + 10, n + bar + 10), f"{label}   /   6x", fill="white")
+        panel.paste(Image.fromarray(_diff6(*pairs[i])), (i * n, n + 2 * bar))
+    panel.save(directory / f"{key}.png")
+
+
 @torch.no_grad()
 def unmasked_band_displacement_audit(
     stage,
@@ -111,82 +187,124 @@ def unmasked_band_displacement_audit(
     yaws: tuple[float, ...] = (0.0, -30.0, 30.0),
     res: int = 800,
     zoom: float = 0.94,
+    *,
+    name: str | None = None,
+    out: Path | None = None,
+    on_frame: FrameCallback | None = None,
 ) -> dict[str, Any]:
-    """Measure unmasked displacement across EVERY visible Gaussian in an anatomical y-band.
+    """Measure displacement for splats in the anatomical band at either endpoint.
 
-    Uses the union of rest and posed nonzero-transmittance Gaussians across ALL part IDs
-    (no part mask exclusion) and explicitly reports total and hair Gaussian inventory so
-    zero displacement can never be satisfied by missing hair geometry.
+    Both membership and visibility include the reference and posed state. No
+    part labels are used for selection. The inventory is diagnostic only.
+    Standard 21-step input supports optional panels and a 60 Hz motion callback.
     """
-    A = stage.A
-    total_splats = int(len(A.x))
-    part_ids = A.part.detach().cpu().numpy()
+    levels = np.asarray(levels, dtype=float)
+    if levels.ndim != 1 or not len(levels) or not len(yaws) or not np.isfinite(levels).all():
+        raise ValueError("Expected finite levels and at least one fixed view")
+    if not np.isfinite([y_min, y_max, *yaws, zoom]).all() or y_min >= y_max or zoom <= 0:
+        raise ValueError("Invalid band or camera")
+    if out is not None or on_frame is not None:
+        if levels.shape != (21,) or not np.allclose(levels, np.linspace(0, 1, 21)):
+            raise ValueError("Panels and motion require the 21-level sweep")
+    if out is not None:
+        out.mkdir(exist_ok=True, parents=True)
+    total_splats = int(len(stage.A.x))
+    part_ids = stage.A.part.detach().cpu().numpy()
     unique_parts, counts = np.unique(part_ids, return_counts=True)
     part_inventory = {int(k): int(v) for k, v in zip(unique_parts, counts)}
-
-    max_mm = 0.0
-    max_px = 0.0
-    min_visible_in_band = total_splats
-    per_yaw: dict[str, Any] = {}
-
+    per_yaw = {}
+    name = name or sweep_key
+    if out is not None and not name.replace("_", "").isalnum():
+        raise ValueError("Invalid panel name")
     for yaw in yaws:
         q0 = dict(base_controls, yaw=float(yaw), zoom=float(zoom))
-        e0, g0, W0, K0 = stage.prepare(q0, n=res)
-        x0, cov0, o0, c0 = stage.field(e0, g0, W0)
-        x0_c = x0.clone()
-        dev = stage.W.device
-        _, _, _, info0 = stage.raster((x0_c, cov0, o0, c0), stage.W, T(K0, device=dev), res)
-        rad0 = info0["radii"].squeeze(0)
-        vis0 = (rad0.amax(-1) > 0) if rad0.ndim == 2 else (rad0 > 0)
-        vis0 = vis0 & (o0 > 1e-4)
+        x0, v0, first, camera = _observe(stage, q0, res)
+        # Graph replay writes through the same storage for every pose.
+        rest = x0.clone(), v0.clone()
+        camera = tuple(t.clone() for t in camera)
+        samples = []
+        images = []
+        for i, level in enumerate(levels):
+            q = dict(q0, **{sweep_key: float(level)})
+            if q == q0 or (sweep_key not in q0 and level == 0):
+                x, v = rest
+                rgb = first
+            else:
+                x, v, rgb, _ = _observe(stage, q, res, camera)
+            samples.append(dict(level=float(level), **_band_row(rest, (x, v), camera, y_min, y_max)))
+            if i in (0, 10, 20):
+                images.append(rgb)
+            if on_frame is not None:
+                on_frame(name, yaw, float(level), rgb, _diff6(first, rgb))
 
-        yaw_mm = 0.0
-        yaw_px = 0.0
-        yaw_vis = total_splats
-        f_px = float(K0[0, 0])
-        W_t = stage.W.clone()
+        if on_frame is not None:
+            # Repeat the full render for the hold, return and release to reveal
+            # stale cached poses and non-reversible transitions.
+            for level in [1.0] * 8 + [i / 20 for i in reversed(range(20))] + [0.0] * 7:
+                q = dict(q0, **{sweep_key: level})
+                _, _, rgb, _ = _observe(stage, q, res, camera, measure=False)
+                on_frame(name, yaw, level, rgb, _diff6(first, rgb))
+            if not np.array_equal(first, rgb):
+                raise RuntimeError("Rest render changed on release")
 
-        for lv in levels:
-            ql = dict(q0)
-            ql[sweep_key] = float(lv)
-            el, gl, Wl, Kl = stage.prepare(ql, n=res)
-            xl, covl, ol, cl = stage.field(el, gl, Wl)
-            _, _, _, infol = stage.raster((xl, covl, ol, cl), stage.W, T(Kl, device=dev), res)
-            radl = infol["radii"].squeeze(0)
-            visl = (radl.amax(-1) > 0) if radl.ndim == 2 else (radl > 0)
-            visl = visl & (ol > 1e-4)
-
-            in_band = (x0_c[:, 1] >= y_min) & (x0_c[:, 1] <= y_max)
-            active = in_band & (vis0 | visl)
-            count = int(active.sum().item())
-            yaw_vis = min(yaw_vis, count)
-            if count > 0:
-                dx = (xl[active] - x0_c[active]).norm(dim=1)
-                mm = float(dx.max().item())
-                # Approximate 2D projected displacement using camera-space depth
-                Xc0 = (x0_c[active] @ W_t[:3, :3].T) + W_t[:3, 3]
-                Xcl = (xl[active] @ W_t[:3, :3].T) + W_t[:3, 3]
-                uv0 = f_px * Xc0[:, :2] / Xc0[:, 2:3].clamp_min(1.0)
-                uvl = f_px * Xcl[:, :2] / Xcl[:, 2:3].clamp_min(1.0)
-                px = float((uvl - uv0).norm(dim=1).max().item())
-                yaw_mm = max(yaw_mm, mm)
-                yaw_px = max(yaw_px, px)
-
-        min_visible_in_band = min(min_visible_in_band, yaw_vis)
-        max_mm = max(max_mm, yaw_mm)
-        max_px = max(max_px, yaw_px)
-        per_yaw[f"{yaw:+.0f}"] = {
-            "max_mm": yaw_mm,
-            "max_px": yaw_px,
-            "min_visible_band_splats": yaw_vis,
+        label = f"{yaw:+.0f}"
+        if out is not None:
+            _write_panel(out, f"{name}_{label}", images)
+        per_yaw[label] = {
+            "max_mm": max(row["max_mm"] for row in samples),
+            "max_px": max(row["max_px"] for row in samples),
+            "min_visible_band_splats": min(row["visible"] for row in samples),
+            "levels": samples,
         }
 
     return {
         "total_gaussians": total_splats,
         "part_inventory": part_inventory,
         "band_y_mm": [y_min, y_max],
-        "min_visible_band_splats": min_visible_in_band,
-        "max_mm": max_mm,
-        "max_px": max_px,
+        "min_visible_band_splats": min(row["min_visible_band_splats"] for row in per_yaw.values()),
+        "max_mm": max(row["max_mm"] for row in per_yaw.values()),
+        "max_px": max(row["max_px"] for row in per_yaw.values()),
         "per_yaw": per_yaw,
     }
+
+
+def fixed_blink_audit(
+    stage,
+    out: str | Path | None = None,
+    *,
+    res: int = 800,
+    zoom: float = 0.94,
+    on_frame: FrameCallback | None = None,
+) -> dict[str, Any]:
+    """Run 21 levels per view and save full-frame rest/half/peak + 6x differences.
+
+    The callback receives (name, yaw, level, rgb, difference_6x) for 56 frames
+    per view per sweep. The numerical gate concerns hairline motion only. Check
+    the panels for whole-head coverage, lid closure and appearance changes.
+    """
+    directory = Path(out) if out is not None else None
+    sweeps = [
+        ("pure_blink", "Blink", {}, "blink", 0.010),
+        ("raised_brow_blink", "LiftClose", {"brow": 1.0, "wide": 0.91}, "blink", 0.015),
+        ("upward_gaze_blink", "HighBlink", {"gaze_y": -23.0}, "blink", 0.010),
+        ("brow_lift_positive_control", "Brow", {}, "brow", None),
+    ]
+    report: dict[str, Any] = {"passed": True, "resolution": res, "zoom": zoom}
+    for key, name, controls, channel, limit in sweeps:
+        sweep = unmasked_band_displacement_audit(
+            stage, controls, channel, np.arange(21) / 20, res=res, zoom=zoom,
+            name=name, out=directory, on_frame=on_frame,
+        )
+        report[key] = sweep
+        if sweep["min_visible_band_splats"] < 1000:
+            report["passed"] = False
+        if limit is None:
+            if sweep["max_mm"] < 0.50:
+                report["passed"] = False
+        elif sweep["max_mm"] > limit or sweep["max_px"] > 0.25 * res / 800:
+            report["passed"] = False
+    if directory is not None:
+        (directory / "volumetric_verify.json").write_text(
+            json.dumps(report, allow_nan=False, indent=2) + "\n", encoding="utf-8"
+        )
+    return report

@@ -33,7 +33,7 @@ def calibrate_actor_controls(
     r = OfficialGNMRig(ctx, device="cpu")
     E, _ = seq.data(tracks_npz)
     O = r.openxr_W.numpy()
-    A = upper_basis(r).numpy().reshape(383, -1, 3)
+    A = upper_basis(r, ctx.resolve_subject()).numpy().reshape(383, -1, 3)
 
     def bank(k: int, i: int = 0, j: int = 1000) -> np.ndarray:
         v = seq.training(k)

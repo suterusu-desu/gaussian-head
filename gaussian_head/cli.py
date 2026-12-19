@@ -52,8 +52,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_fit.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
     p_fit.add_argument("--capture", type=Path, required=True, help="Capture dataset directory")
-    p_fit.add_argument("--backend", choices=("torch", "gnm-v4"), default="torch")
-    p_fit.add_argument("--steps", type=int, default=120)
+    p_fit.add_argument(
+        "--backend", choices=("auto", "torch", "gnm-v4"), default="auto",
+        help="Auto uses GNM Prediction on real captures and Torch on synthetic fixtures",
+    )
+    p_fit.add_argument("--steps", type=int, help="Optimizer steps (GNM Prediction 650, Torch 120)")
+    p_fit.add_argument("--landmark-workers", type=int, default=1, help="CPU processes for dense GLR inference")
     p_fit.add_argument(
         "--landmark-preset",
         choices=("VIT_LARGE", "EDGE_XXS"),
@@ -160,6 +164,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Additional arguments forwarded to external-stage studio",
     )
 
+    replay = sub.add_parser("volumetric-replay", help="Reconstruct every registered capture frame at native resolution")
+    replay.add_argument("config", type=Path)
+    replay.add_argument("capture", type=Path)
+    replay.add_argument("--out", required=True, type=Path)
+    replay.add_argument("--intermediate", type=Path, help="Evaluate a raw response or refined checkpoint on this rest field")
+    replay.add_argument("--reference", type=Path, help="Lossless RGB .npy in the same capture order")
+    replay.add_argument("--tolerance", type=int, default=0, help="Maximum permitted RGB code difference")
+    replay.add_argument("--eager", action="store_true", help="Disable CUDA Graph and accelerated deformation")
+
+    ui = sub.add_parser("volumetric-studio", help="Open the full volumetric viewer")
+    ui.add_argument("config", type=Path)
+    ui.add_argument("--tracks", type=Path)
+    ui.add_argument("--out", type=Path)
+    ui.add_argument("--size", type=int, default=960)
+    ui.add_argument("--test", action="store_true")
+    ui.add_argument("--live", action=argparse.BooleanOptionalAction, default=True)
+    ui.add_argument("--reuse", action=argparse.BooleanOptionalAction, default=True)
+
     p_vr = sub.add_parser(
         "volumetric-render",
         help="Render a pose or preset directly with the native VolumetricStage runtime",
@@ -237,6 +259,7 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             backend=args.backend,
             steps=args.steps,
             landmark_preset=args.landmark_preset,
+            landmark_workers=args.landmark_workers,
             refinement_steps=args.refinement_steps,
             accelerator=args.accelerator,
             calibrated_cameras=args.calibrated_cameras,
@@ -320,6 +343,19 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             no_lease=args.no_lease,
             extra_args=extra or None,
         )
+    if op == "volumetric-replay":
+        from .volumetric.replay import replay
+
+        return replay(args.config, args.capture, args.out, reference=args.reference,
+                      tolerance=args.tolerance, eager=args.eager, intermediate=args.intermediate)
+    if op == "volumetric-studio":
+        from .volumetric.studio import launch
+
+        code = launch(args.config, tracks=args.tracks, size=args.size, out=args.out, test=args.test,
+                      accelerate=args.live, reuse=args.live and args.reuse)
+        if code:
+            raise RuntimeError(f"Studio exited with status {code}")
+        return {"status": "closed", "test": args.test}
     if op == "volumetric-render":
         from .volumetric import VolumetricStage, cases, save_png
 
@@ -348,49 +384,11 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
             "gaussians": int(len(stage.A.x)),
         }
     if op == "volumetric-verify":
-        import numpy as np
-        from .volumetric import VolumetricStage, save_png, unmasked_band_displacement_audit
+        from .volumetric import VolumetricStage
+        from .volumetric.parity import fixed_blink_audit
 
-        stage = VolumetricStage(
-            args.config,
-            graph=True,
-            fade=True,
-            integrate=True,
-            base=3,
-            torso="unified",
-            accelerate=True,
-            reuse=True,
-            device=args.device,
-            verbose=False,
-        )
-        levels = np.linspace(0.0, 1.0, 21)
-        pure = unmasked_band_displacement_audit(stage, {}, "blink", levels, res=args.resolution)
-        raised = unmasked_band_displacement_audit(stage, {"brow": 1.0, "wide": 0.71}, "blink", levels, res=args.resolution)
-        up = unmasked_band_displacement_audit(stage, {"gaze_y": -23.0}, "blink", levels, res=args.resolution)
-        ctrl = unmasked_band_displacement_audit(stage, {}, "brow", levels, res=args.resolution)
-        passed = (
-            pure["min_visible_band_splats"] >= 1000
-            and pure["max_mm"] <= 0.010
-            and raised["max_mm"] <= 0.015
-            and up["max_mm"] <= 0.010
-            and ctrl["max_mm"] >= 0.50
-        )
-        report = {
-            "passed": bool(passed),
-            "pure_blink": pure,
-            "raised_brow_blink": raised,
-            "upward_gaze_blink": up,
-            "brow_lift_positive_control": ctrl,
-        }
-        if args.out is not None:
-            args.out.mkdir(parents=True, exist_ok=True)
-            (args.out / "volumetric_verify.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-            for yaw in (0.0, -30.0, 30.0):
-                r0 = stage.picture({"yaw": yaw, "zoom": 0.94}, n=args.resolution)
-                r1 = stage.picture({"yaw": yaw, "zoom": 0.94, "blink": 1.0}, n=args.resolution)
-                d6 = np.clip(np.abs(r1.astype(np.int16) - r0.astype(np.int16)) * 6, 0, 255).astype(np.uint8)
-                save_png(args.out / f"blink_yaw_{int(yaw):+d}.png", np.hstack([r0, r1, d6]))
-        return report
+        stage = VolumetricStage(args.config, device=args.device, verbose=False)
+        return fixed_blink_audit(stage, args.out, res=args.resolution)
     if op == "volumetric-stages":
         from .volumetric.train import PIPELINE_STAGES
 
@@ -405,7 +403,9 @@ def main(argv: list[str] | None = None) -> None:
         result = execute(args)
         if result is not None:
             print(json.dumps(result, indent=2, ensure_ascii=True))
-        if args.op == "verify" and not result.get("passed", False):
+        if args.op in ("verify", "volumetric-verify") and not result.get("passed", False):
+            sys.exit(2)
+        if args.op == "volumetric-replay" and result.get("passed") is False:
             sys.exit(2)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         sys.exit(str(exc))

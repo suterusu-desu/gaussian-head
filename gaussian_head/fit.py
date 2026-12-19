@@ -34,6 +34,7 @@ from concurrent.futures import ProcessPoolExecutor
 import functools
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -288,6 +289,17 @@ def _run_dense_lm_chunk(
     return indices, xy, raw_w, mask
 
 
+def _prediction_options(accelerator: str | None) -> dict[str, Any]:
+    """Limit the CPU pool per LiteRT model. Preserve explicit hardware requests."""
+    if accelerator not in (None, "cpu"):
+        return {"accelerator": accelerator}
+    from gnm.prediction.predictors.backends.tflite import TFLiteOptions
+
+    return {"backend_options": TFLiteOptions(
+        accelerator="cpu", num_threads=min(12, os.cpu_count() or 1)
+    )}
+
+
 def extract_landmarks_glr729(
     capture_dir: Path,
     *,
@@ -329,13 +341,11 @@ def extract_landmarks_glr729(
     ds = load_capture(capture_dir)
     try:
         frames = np.stack([ds.get_image_u8(i) for i in range(ds.num_frames)], axis=0)
-        frames_npy = ds.root / "frames.npy"
-        if not frames_npy.is_file():
-            np.save(frames_npy, frames)
+        frames_npy = Path(ds.frames_mmap.filename) if ds.frames_mmap is not None else None
     finally:
         ds.close()
 
-    acc_kw = {"accelerator": accelerator} if accelerator else {}
+    acc_kw = _prediction_options(accelerator)
     preset_enum = getattr(catalog.LandmarkModelPreset, preset)
     box_model = lm_pred.LandmarkModel.from_remote(
         version=gnm_specs.GNMMajorVersion.V4,
@@ -369,16 +379,22 @@ def extract_landmarks_glr729(
         xy = np.full((n, len(lm_idx), 2), np.nan, dtype=np.float32)
         raw_w = np.zeros((n, len(lm_idx)), dtype=np.float32)
         mask = np.zeros((n, len(lm_idx)), dtype=bool)
-        jobs = [(str(frames_npy), c, boxes_xyxy[c], ok[c]) for c in chunks]
-        with ProcessPoolExecutor(
-            max_workers=len(jobs),
-            initializer=_init_dense_lm_worker,
-            initargs=(preset, max(0, int(refinement_steps)), threads_per),
-        ) as ex:
-            for idxs, c_xy, c_w, c_m in ex.map(_run_dense_lm_chunk, jobs):
-                xy[idxs] = c_xy
-                raw_w[idxs] = c_w
-                mask[idxs] = c_m
+        # Workers must read the same capture as the box tracker, even with a
+        # nonstandard filename or an unrelated old frames.npy in the folder.
+        with tempfile.TemporaryDirectory() as scratch:
+            if frames_npy is None:
+                frames_npy = Path(scratch) / "input.npy"
+                np.save(frames_npy, frames)
+            jobs = [(str(frames_npy), c, boxes_xyxy[c], ok[c]) for c in chunks]
+            with ProcessPoolExecutor(
+                max_workers=len(jobs),
+                initializer=_init_dense_lm_worker,
+                initargs=(preset, max(0, int(refinement_steps)), threads_per),
+            ) as ex:
+                for idxs, c_xy, c_w, c_m in ex.map(_run_dense_lm_chunk, jobs):
+                    xy[idxs] = c_xy
+                    raw_w[idxs] = c_w
+                    mask[idxs] = c_m
     else:
         lm_model = (
             box_model
@@ -560,6 +576,7 @@ def _fit_capture_official_gnm_v4(
     steps: int = 650,
     calibration_steps: int | None = None,
     landmark_preset: str = "VIT_LARGE",
+    landmark_workers: int = 1,
     refinement_steps: int = 1,
     accelerator: str | None = None,
     calibrated_cameras: bool = True,
@@ -622,7 +639,7 @@ def _fit_capture_official_gnm_v4(
     except ImportError as exc:
         raise RuntimeError(
             "Official `--backend gnm-v4` requires `google/GNM`, `jax`, and `optax`. "
-            "Install them or use `--backend torch` for the built-in PyTorch fitter."
+            "Install them or use `--backend torch` with measured landmarks."
         ) from exc
 
     t0 = time.perf_counter()
@@ -639,6 +656,7 @@ def _fit_capture_official_gnm_v4(
                 preset=landmark_preset,
                 refinement_steps=refinement_steps,
                 tracked=temporal and not multiview_shared_pose,
+                workers=landmark_workers,
                 accelerator=accelerator,
                 out_path=lm_path,
             )
@@ -661,7 +679,7 @@ def _fit_capture_official_gnm_v4(
         variant=gnm_numpy.GNMVariant.HEAD,
     )
     gnm_jnp = gnm_jax.GNM.from_gnm(gnm_np)
-    acc_kw = {"accelerator": accelerator} if accelerator else {}
+    acc_kw = _prediction_options(accelerator)
     gmr_model = gmr_mod.GMRModel.from_remote(
         version=gnm_specs.GNMMajorVersion.V4,
         variant=gnm_numpy.GNMVariant.HEAD,
@@ -1140,8 +1158,9 @@ def fit_capture(
     *,
     gnm_model: Path | None = None,
     subject_basis: Path | None = None,
-    backend: str = "torch",
-    steps: int = 120,
+    backend: str = "auto",
+    steps: int | None = None,
+    landmark_workers: int = 1,
     landmark_preset: str = "VIT_LARGE",
     refinement_steps: int = 1,
     accelerator: str | None = None,
@@ -1151,9 +1170,22 @@ def fit_capture(
     device: str = "cpu",
 ) -> dict[str, Any]:
     """Fit GNM v4 expression & gaze tracks to a capture directory and write `gnm_v4_fits.npz`."""
+    if landmark_workers < 1:
+        raise ValueError("Landmark workers must be positive")
     ds = load_capture(capture_dir)
     try:
-        if backend == "gnm-v4":  # pragma: no cover - requires optional google/GNM + JAX stack
+        meta = json.loads((ds.root / "capture.json").read_text(encoding="utf-8-sig"))
+        synthetic = (
+            meta.get("synthetic_rig_file") == "synthetic_rig.npz"
+            and (ds.root / "synthetic_rig.npz").is_file()
+        )
+        if backend == "auto":
+            backend = "torch" if synthetic else "gnm-v4"
+        if backend not in ("torch", "gnm-v4"):
+            raise ValueError(f"Unknown fitting backend: {backend}")
+        if steps is None:
+            steps = 650 if backend == "gnm-v4" else 120
+        if backend == "gnm-v4":
             is_stereo_only = bool(np.all(ds.kind == KIND_STEREO))
             return _fit_capture_official_gnm_v4(
                 ds,
@@ -1161,6 +1193,7 @@ def fit_capture(
                 out_path=out_path,
                 steps=steps,
                 landmark_preset=landmark_preset,
+                landmark_workers=landmark_workers,
                 refinement_steps=refinement_steps,
                 accelerator=accelerator,
                 calibrated_cameras=calibrated_cameras,
@@ -1168,6 +1201,11 @@ def fit_capture(
                 multiview_shared_pose=is_stereo_only,
             )
 
+        if ds.landmarks is None and not synthetic:
+            raise ValueError(
+                "Torch fitting needs measured landmarks for real captures. "
+                "Use --backend gnm-v4 to extract them from RGB."
+            )
         import torch
 
         rig = load_rig_from_capture_or_gnm(

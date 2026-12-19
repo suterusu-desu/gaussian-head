@@ -131,6 +131,32 @@ def _attach_extensions(net, spec: dict[str, Any], weights: dict[str, torch.Tenso
             raise ValueError("Unexpected stroma guide")
         net.reflection.stroma = Stroma(prior, weights["reflection.stroma.chart"], z["mode"]).to(A.x.device)
 
+    if spec.get("opal"):
+        from .sclera import Opal
+
+        if not spec.get("stroma"):
+            raise ValueError("Scleral calibration requires a measured stroma")
+        opt = spec["opal"]
+        net.reflection.stroma.opal = Opal(opt["kind"], opt["blend"]).to(A.x.device)
+
+    if spec.get("buccal"):
+        from .cheek import CheekContact
+
+        net.buccal = CheekContact(A, wide=bool(spec.get("deep_cheek")))
+
+    if spec.get("relief"):
+        from .relief import Relief
+
+        if not spec.get("recovery"):
+            raise ValueError("Skin relief requires a recovery field")
+        table = [(k, v) for k, v in spec["relief"].items() if k.endswith(".npz")]
+        if len(table) != 1 or Path(table[0][0]).name != table[0][0] or not table[0][1]:
+            raise ValueError("Expected a single calibrated skin basis and digest")
+        name, digest = table[0]
+        path = ctx.resolve_calibration("skin_relief", f"ocular/dermis/{name}")
+        ctx.check_hash(path, digest, label="skin_relief")
+        net.relief = Relief(A, path)
+
     if spec.get("lash_guard"):
         if spec.get("pin"):
             net.lash_guard = Pin(net)
@@ -226,11 +252,13 @@ def _attach_extensions(net, spec: dict[str, Any], weights: dict[str, torch.Tenso
                 net.enamel_finish = VermilionFinish(A, plate_path, dye_path, upper=True, lower=False, cheek=True, seam=True, tip=True)
             elif name == "occlusal":
                 net.enamel_finish = OcclusalFinish(A, plate_path, dye_path, upper=True, lower=False, cheek=True, seam=True, tip=True)
-            elif name in ("sublingual", "subtle"):
+            elif name in ("sublingual", "subtle", "tension", "mucosa"):
+                from .lining import MucosaFinish, TensionFinish
                 cal_path = ctx.resolve_calibration("oral_calibration", "audit/arch22/oral-calibration.npz")
                 assert cal_path is not None
                 ctx.check_hash(cal_path, hashes["oral_calibration"], label="oral_calibration")
-                net.enamel_finish = SublingualFinish(
+                finish = {"tension": TensionFinish, "mucosa": MucosaFinish}.get(name, SublingualFinish)
+                net.enamel_finish = finish(
                     A,
                     plate_path,
                     dye_path,
@@ -240,7 +268,7 @@ def _attach_extensions(net, spec: dict[str, Any], weights: dict[str, torch.Tenso
                     cheek=True,
                     seam=True,
                     tip=True,
-                    pigment=name == "sublingual",
+                    pigment=name != "subtle",
                 )
             else:
                 raise ValueError(f"Unsupported enamel finish variant: {name!r}")
