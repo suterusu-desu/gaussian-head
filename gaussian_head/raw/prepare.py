@@ -31,7 +31,9 @@ def matte(raw, *, macro=False):
     if plate.sum() < 2400:
         plate = (chroma < 12) & (luma > 129) & (luma < 245)
     if macro:
-        if plate.mean() < 0.035:
+        # A close-up can have just a sliver of plate behind a curl. Neutral
+        # teeth and eye whites inside the frame are not evidence of a plate.
+        if not (plate[[0, -1]].any() or plate[:, [0, -1]].any()):
             return raw.copy()
         level, ref = 209, np.full(3, 209, "f")
     else:
@@ -52,28 +54,51 @@ def matte(raw, *, macro=False):
     if count <= 1:
         raise ValueError("No head was detected against the plate")
     face = (labels == 1 + stats[1:, 4].argmax()).astype("u1")
-    tissue = ((chroma > 26) & (rgb[..., 0] - rgb[..., 2] > 24)).astype("u1")
-    core = cv2.morphologyEx(tissue, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19)))
-    fill = cv2.copyMakeBorder(core, 1, 1, 1, 1, cv2.BORDER_CONSTANT)
+    # Flood the exterior of one head. Close cracks in the warm skin contour
+    # (e.g. teeth in profile) but only the dense part of a curl can seal a hole.
+    # Padding before closing keeps a nearby crop edge from joining the collar.
+    warm = rgb[..., 0] - rgb[..., 2]
+    skin = face & (warm > 19).astype("u1")
+    skin = cv2.copyMakeBorder(skin, 10, 10, 10, 10, cv2.BORDER_REPLICATE)
+    seal = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
+    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, seal)[10:-10, 10:-10]
+    bulk = box((q > 97) | (chroma > 28), 25) > 0.95
+    solid = skin | (face & bulk.astype("u1"))
+    fill = cv2.copyMakeBorder(solid, 1, 1, 1, 1, cv2.BORDER_CONSTANT)
     cv2.floodFill(fill, None, (0, 0), 2)
-    islands = (fill[1:-1, 1:-1] != 2) & (box(tissue, 49) > 0.05)
-    black = cv2.erode(luma, np.ones((11, 11), "u1")).clip(13, 48)
-    hair = _smooth((q - 5) / 16) * ((q - 3) / (background.mean(2) - black - 3)).clip(0, 1)
-    dense = _smooth((box(q > 88, 13) - 0.71) / 0.255) * _smooth((q - 76) / 81)
-    alpha = np.maximum(np.maximum(hair, _smooth((chroma - 7) / 29)), dense)
-    if macro:
-        alpha[:610] = 1
-        alpha[:, 55:665] = 1
-    alpha[islands | ((chroma > 40) & (q < 125))] = 1
-    alpha *= cv2.dilate(face, np.ones((49, 49), "u1"))
-    a = alpha[..., None]
-    straight = (rgb - (1 - a) * background) / np.maximum(a, 0.025)
-    mix = _smooth(a / 0.59)
-    strand = np.minimum(straight.clip(8, 255), black[..., None] + 7)
-    fg = np.where(a < 0.008, 0, straight * mix + strand * (1 - mix)).clip(0, 255)
-    return (
-        np.rint(BACKGROUND + (np.rint(fg) - BACKGROUND) * (np.rint(a * 255) / 255)).clip(0, 255).astype("u1")
-    )
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    inside = cv2.erode((fill[1:-1, 1:-1] != 2).astype("u1"), disk) != 0
+    result = np.empty_like(raw)
+    result[:] = BACKGROUND
+    result[inside] = raw[inside]
+
+    # Unmix only the outer three-pixel rim and nearby loose strands. Project
+    # edge RGB onto the local plate-to-skin color line. Using chroma alone
+    # mistakes subsampled color on the plate side for fully opaque skin.
+    nearby = cv2.dilate(face, np.ones((49, 49), "u1")) != 0
+    edge = np.nonzero(nearby & ~inside & ((q > 4) | (warm > 5)))
+    opaque_skin = inside & (warm > 18)
+    weight = box(opaque_skin, 15)[edge]
+    foreground = box(rgb * opaque_skin[..., None], 15)[edge] / np.maximum(weight[:, None], 0.0001)
+    bg = background[edge]
+    delta = foreground - bg
+    norm = (delta * delta).sum(1)
+    fit = (((rgb[edge] - bg) * delta).sum(1) / np.maximum(norm, 64)).clip(0, 1)
+    confidence = _smooth(weight / 0.085) * _smooth((warm[edge] - 5) / 13)
+
+    black = cv2.erode(luma, np.ones((11, 11), "u1"))[edge].clip(13, 48)
+    d = q[edge]
+    hair = _smooth((d - 4) / 13) * ((d - 2) / (bg.mean(1) - black - 2)).clip(0, 1)
+    sheen = _smooth((box(q > 97, 13)[edge] - 0.60) / 0.33) * _smooth((d - 78) / 64)
+    alpha = np.maximum(hair + confidence * np.maximum(fit - hair, 0), sheen)
+    a = alpha[:, None]
+    straight = (rgb[edge] - (1 - a) * bg) / np.maximum(a, 0.025)
+    # The inverse mixture is ill-conditioned for a near-transparent wisp.
+    mix = np.maximum(_smooth(a / 0.62), confidence[:, None])
+    strand = np.minimum(straight.clip(8, 255), black[:, None] + 7)
+    fg = mix * straight + (1 - mix) * strand
+    result[edge] = np.rint(BACKGROUND + (fg.clip(0, 255) - BACKGROUND) * a).astype("u1")
+    return result
 
 
 def decode_video(path, count):
@@ -98,10 +123,10 @@ def _allocate(path, n):
     return np.lib.format.open_memmap(path, "w+", dtype="u1", shape=(n, 720, 720, 3))
 
 
-def _process(reader, dest, pool, *, macro=False, background=True):
+def _process(reader, dest, pool, *, macro=False):
     def work(item):
         i, img = item
-        dest[i] = matte(img, macro=macro) if background else img
+        dest[i] = matte(img, macro=macro)
 
     # Bound outstanding RGB buffers on long videos.
     batch = []
@@ -146,7 +171,6 @@ def prepare(config, out, workers=4):
                 training[a:b],
                 pool,
                 macro=(k == 4),
-                background=(k != 0),
             )
             training.flush()
             print("Take", k + 1, b - a, flush=True)
