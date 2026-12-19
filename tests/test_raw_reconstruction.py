@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.orbits import pairs_for
+from gaussian_head.raw.orbits import complete_model, pairs_for
 from gaussian_head.raw.prediction import keyframes
 from gaussian_head.raw.prepare import matte, BACKGROUND
 from gaussian_head.raw.registration import drivers
@@ -30,6 +30,31 @@ def test_orbit_wrap_and_unordered_sweep():
     assert ("0", "239") in h and len(h) == len(set(h)) == 240 * 9
     assert ("v0", "v120") not in v
     assert ("v22", "0") in v and ("v22", "236") in v
+
+
+def test_select_registered_orbit_by_view_names_even_after_fragment(tmp_path):
+    from types import SimpleNamespace
+
+    names = ["a", "b", "c", "d"]
+    models = {}
+
+    def create(path, registered):
+        path.mkdir(exist_ok=True)
+        (path / "images.bin").touch()
+        # Unregistered images can also be present in the database.
+        images = {i: SimpleNamespace(name=n) for i, n in enumerate([*names, "unexpected"])}
+        models[path] = SimpleNamespace(
+            images=images, num_reg_images=lambda: len(registered), reg_image_ids=lambda: registered
+        )
+
+    create(tmp_path / "0", [0, 1, 2])
+    create(tmp_path / "1", [0, 1, 2, 4])
+    with pytest.raises(ValueError, match="No complete model"):
+        complete_model(tmp_path, names, models.__getitem__)
+    create(tmp_path / "2", [3, 0, 1, 2])
+    assert complete_model(tmp_path, names, models.__getitem__) == tmp_path / "2"
+    create(tmp_path, [0, 1, 2, 3, 4])
+    assert complete_model(tmp_path, [*names, "unexpected"], models.__getitem__) == tmp_path
 
 
 def test_high_speed_peak_is_a_keyframe():

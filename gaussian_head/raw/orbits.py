@@ -44,6 +44,22 @@ def pairs_for(names, horizontal=None):
     return pairs
 
 
+def complete_model(directory, names, load):
+    """COLMAP can write a fragment before the full orbit, or write the joint model directly."""
+    directory = Path(directory)
+    expected = sorted(names)
+    candidates = [directory, *sorted(p for p in directory.iterdir() if p.is_dir() and p.name.isdigit())]
+    for path in candidates:
+        if not (path / "images.bin").is_file():
+            continue
+        model = load(path)
+        if model.num_reg_images() == len(expected):
+            registered = sorted(model.images[i].name for i in model.reg_image_ids())
+            if registered == expected:
+                return path
+    raise ValueError(f"No complete model with all {len(expected)} expected cameras in {directory}")
+
+
 def solve(clip, dest, *, horizontal=None, threads=6):
     import pycolmap as col
 
@@ -103,7 +119,10 @@ def solve(clip, dest, *, horizontal=None, threads=6):
         pipeline.mapper.init_min_tri_angle = 10
         pipeline.mapper.abs_pose_min_num_inliers = 25
         pipeline.ba_global_max_num_iterations = 45
-    kwargs = dict(input_path=dest / "orbit" / "0") if joint else {}
+    kwargs = {}
+    if joint:
+        kwargs["input_path"] = complete_model(dest / "orbit", horizontal, col.Reconstruction)
+        print("Joint initialization", kwargs["input_path"], flush=True)
     models = col.incremental_mapping(db, images, out, options=pipeline, **kwargs)
     expected = len(names) + (len(horizontal) if joint else 0)
     n = max((m.num_reg_images() for m in models.values()), default=0)
@@ -164,12 +183,12 @@ def export_scene(dest, output):
     import pycolmap as col
 
     dest, output = Path(dest), Path(output)
-    joint = dest / "joint"
-    if (joint / "0" / "images.bin").exists():
-        joint = joint / "0"
+    horizontal = [f"{i:04d}.bmp" for i in range(240)]
+    expected = horizontal + [f"v{i:04d}.bmp" for i in [*range(0, 240, 2), 239]]
+    primary = complete_model(dest / "orbit", horizontal, col.Reconstruction)
+    joint = complete_model(dest / "joint", expected, col.Reconstruction)
     model = col.Reconstruction(joint)
-    scene = world_frame(col.Reconstruction(dest / "orbit" / "0"), model)
-    expected = [f"{i:04d}.bmp" for i in range(240)] + [f"v{i:04d}.bmp" for i in [*range(0, 240, 2), 239]]
+    scene = world_frame(col.Reconstruction(primary), model)
     if list(scene["names"]) != expected:
         raise ValueError("The 240+121 view camera order does not match the capture")
     output.parent.mkdir(parents=True, exist_ok=True)
