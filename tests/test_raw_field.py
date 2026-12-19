@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.field_attach import _inside, _photo, _sample
+from gaussian_head.raw.field_attach import _inside, _lid_radiance, _photo, _sample
 from gaussian_head.raw.field_cloud import _grow, read_scene, write_npz
 from gaussian_head.raw.field_delta import BlockDiagonalDeltas
 from gaussian_head.raw.field_densify import BindingDensifier
@@ -16,6 +16,24 @@ from gaussian_head.raw.field_train import DatasetBank, _save
 from gaussian_head.volumetric import base_rig
 from gaussian_head.volumetric.train.canonical_stage import seed_canonical
 from gaussian_head.volumetric.train.data import SplitSpec
+
+
+def test_occluded_lids_cannot_inherit_sclera_or_cross_sides():
+    points = np.zeros((9, 3))
+    points[4:, 0] = 10
+    lid = np.arange(9) < 8
+    exterior = lid & (np.arange(9) % 4 != 3)
+    weight = np.full((9, 1), 2.0)
+    total = np.ones_like(points) * 2
+    total[:3] = [1.0, .8, .7]
+    total[4:7] = [.8, .6, .5]
+    color = np.ones_like(total)
+    _lid_radiance(points, color, lid, exterior, total, weight)
+    np.testing.assert_allclose(color[3], [.5, .4, .35])
+    np.testing.assert_allclose(color[7], [.4, .3, .25])
+    assert (color[8] == 1.).all()
+    with pytest.raises(ValueError, match="lid support"):
+        _lid_radiance(points, color, lid, exterior, total, weight * 0)
 
 
 def test_scene_uses_mm_and_single_calibration(tmp_path):

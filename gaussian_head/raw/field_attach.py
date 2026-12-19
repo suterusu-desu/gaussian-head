@@ -10,12 +10,13 @@ from scipy.spatial.transform import Rotation
 import torch
 
 from ..volumetric.base_rig import (
-    BaseAvatarState, OfficialGNMRig, PART_LID_UPPER, PART_LID_LOWER, PART_LIP_UPPER, PART_LIP_LOWER,
-    PART_EYE_INNER, PART_MOUTH_SOCK, PART_TEETH_UPPER, PART_TEETH_LOWER, PART_TONGUE,
+    BaseAvatarState, OfficialGNMRig, PART_LIP_UPPER, PART_LIP_LOWER,
+    PART_MOUTH_SOCK, PART_TEETH_UPPER, PART_TEETH_LOWER, PART_TONGUE,
 )
 from ..volumetric.train.data import SplitSpec, DEFAULT_NEUTRAL_CHECK
 from ..volumetric.train.freespace import attach_to_gnm_mesh, separate_hair_ears_and_resample_skin
 from .field_cloud import read_scene, write_npz
+from .field_eyes import calibrate_field_eyes, globe_samples, lid_samples
 
 
 def _boundary(F, group):
@@ -112,28 +113,42 @@ def _posed_views(captures,rig,faces,bary):
     return np.stack(archive)
 
 
+def _lid_radiance(points, color, lid, exterior, total, weight):
+    """Fill hidden lining only from the same eye's measured external lid."""
+    for right in (False, True):
+        group = lid & ((points[:, 0] > 4.) == right)
+        visible = group & exterior & (weight[:, 0] > .08)
+        support = np.flatnonzero(visible)
+        if len(support) < 3:
+            raise ValueError("Insufficient visible lid support")
+        color[visible] = total[visible] / weight[visible]
+        unseen = group & ~visible
+        neighbors = cKDTree(points[visible]).query(points[unseen], 3)[1]
+        color[unseen] = np.median(color[support[neighbors]], axis=1)
+
+
 def _tissue(rig, cloud, W, K, frames, captures):
     """Initialize hidden tissue with observations from the subject's own captures."""
     V,F = rig.V_rest_np,rig.F_np
     tri=V[F]
     part=rig.tri_part_np
     rng=np.random.default_rng(712)
-    centers=tri.mean(axis=1)
-    eye_center=np.where((centers[:,0]>4)[:,None],rig.J_rest_np[2],rig.J_rest_np[3])
-    front=_unit(centers-eye_center)[:,2]<0.20
+    # Separate the observed lid surface from socket lining at the moving margin.
+    rims = lid_samples(rig, rng)
+    globes = globe_samples(rig, rng)
     # Initial footprint in mm. The optimizer subsequently fits all surfaces
     # and splits them according to measured raster-space gradient support.
     regions = [
-        (1,np.isin(part,[PART_LID_UPPER,PART_LID_LOWER]),16768,.25,.31),
         (2,np.isin(part,[PART_LIP_UPPER,PART_LIP_LOWER]),12002,.28,.18),
-        (3,(part==PART_EYE_INNER)&front,16393,.42,.92),
         (5,part==PART_MOUTH_SOCK,17051,.71,.69),
         (6,part==PART_TEETH_UPPER,15101,.44,.88),
         (7,part==PART_TEETH_LOWER,12184,.65,.84),
         (8,part==PART_TONGUE,11298,.58,.90),
     ]
-    rows=[]
+    rows=[rims]
     for kind,group,n,radius,opacity in regions:
+        if kind == 5:
+            rows.append(globes)
         ids,w = _sample(tri,np.flatnonzero(group),n,rng)
         rows.append((ids,w,np.full(n,kind,'i4'),np.full(n,radius,'f'),np.full(n,opacity,'f')))
     face,bary,kind,size,opacity = [np.concatenate(x) for x in zip(*rows)]
@@ -143,6 +158,8 @@ def _tissue(rig, cloud, W, K, frames, captures):
     R=np.stack([tx,np.cross(normal,tx),normal],-1)
     q=Rotation.from_matrix(R).as_quat()[:,[3,0,1,2]].astype('f')
     x=(tri[face]*bary[:,:,None]).sum(1)
+    outer_lid = (kind == 1) & rig.G["skin_exterior"][F[face]].all(1)
+    x[outer_lid] -= .15 * normal[outer_lid]
     s=np.column_stack([size,size,.62*size])
     # Start with the local fitted radiance, used only as a fallback for grazing observations.
     idx=cKDTree(cloud['x']).query(x)[1]
@@ -150,6 +167,7 @@ def _tissue(rig, cloud, W, K, frames, captures):
     upper=kind<5
     points=x[upper]
     eye=kind==3
+    lid = kind[upper] == 1
     eye_ids=np.flatnonzero(eye[upper])
     eye_side=points[eye_ids,0]>4.
     val=np.zeros_like(points)
@@ -170,10 +188,14 @@ def _tissue(rig, cloud, W, K, frames, captures):
             ids=eye_ids[eye_side==i]
             outline,_=_project(V[np.r_[up,lo[::-1]]],W[j],K[j])
             ok[ids]&=_inside(uv[ids],outline)
+            # A ray through the visible aperture measures the globe, never the socket wall.
+            ok[lid] &= ~_inside(uv[lid], outline)
         wt=ok*(np.maximum(0.,-normal[upper]@W[j,2,:3])**6)
         val+=rgb*wt[:,None]
         tot+=wt[:,None]
-    col[upper]=(val+0.12*col[upper])/(tot+0.12)
+    observed_color = (val + .12 * col[upper]) / (tot + .12)
+    _lid_radiance(points, observed_color, lid, outer_lid[upper], val, tot)
+    col[upper] = observed_color
     # Peripheral eyeball facets are occluded by the eyelids in the source.
     # Extrapolate from the bright visible sclera instead of baking lids into the iris.
     seen=tot[eye_ids,0]>.08
@@ -234,6 +256,8 @@ def run_attach(ctx,scene,neutral,out,captures=None):
         raise FileExistsError(path)
     rig=OfficialGNMRig(replace(ctx,rest_mesh=None),device='cpu')
     W,K,_,_,frames=read_scene(scene,neutral)
+    rig, stats = calibrate_field_eyes(rig, W, K, captures or Path(scene).parent)
+    print("Ocular attachment", stats, flush=True)
     with np.load(out/'cloud.npz') as data:
         cloud={k:data[k] for k in 'xqsocH'}
     field=make_field(rig,cloud,W,K,frames,captures or Path(scene).parent)

@@ -24,6 +24,14 @@ and full-head takes. Maintain consistent focus, lighting and hair.
 | `held_raw[0:3]` | 240 each | Moving viewpoints of sustained closure, toothy grin, open vowel |
 | `held_raw[3]` | 240 | Close gaze study with time-varying gaze |
 
+During attachment the fitter uses paired, open neutral eyes to place
+the iris and corneal layers around each GNM pivot. Keep the eyes visible
+and the fixation point steady through the frontal portion of the neutral
+sweeps. The layer scales are calibration priors. The translations are
+recovered per actor. The fitter distributes lid Gaussians across both
+the external fold and a narrow strip of socket lining, and seeds the
+lining from measured lid color on the same side.
+
 The temporal registration uses the first five frames of each performance
 as a neutral reference. Take 1 needs a still blink with open frames 17–20,
 closure through 34–53 and release. The brow lift uses take 2 frames 38–45.
