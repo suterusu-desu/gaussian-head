@@ -80,6 +80,46 @@ def test_limbus_prior_excludes_regression_and_closed_frames():
         initial_ellipse(seq, (None, origin, frames))
 
 
+def test_shared_sampling_depth_from_parallax_with_eccentric_and_occluded_eyes():
+    pytest.importorskip("cv2")
+    from gaussian_head.raw.ocular_samples import apparent_depth
+
+    rng = np.random.default_rng(108)
+    lines = []
+    for center in ((-0.64, 0.06), (0.19, -0.65)):
+        d = rng.uniform(-0.65, 0.65, (160, 2))
+        u = center - d * (13.9 - 11.0)
+        u[:7] += rng.uniform(-5, 5, (7, 2))
+        lines.append((u, d))
+    assert abs(apparent_depth(lines, 14.5) - 13.9) < 0.06
+    assert apparent_depth(lines, 13.0) == 13.0
+    static = [(u, np.broadcast_to(d[0], d.shape)) for u, d in lines]
+    assert apparent_depth(static, 14.5) == 11.0
+    with pytest.raises(ValueError, match="extent"):
+        apparent_depth(lines, float("nan"))
+
+
+def test_convergence_requires_both_sides_and_stays_inside_a_take():
+    pytest.importorskip("cv2")
+    from gaussian_head.raw.ocular_samples import convergence
+
+    seq = SimpleNamespace(check=np.zeros(24, bool), ranges=[(0, 8), (8, 16), (16, 24)])
+    chart = np.tile([0.0, 0.0, 5.0, 5.0, 1.0], (2, 1))
+    poses = (None, np.zeros((24, 2, 3)), np.tile(np.eye(3), (24, 2, 1, 1)))
+    i, s, j = [x.ravel() for x in np.indices((24, 2, 20))]
+    t = j * np.pi / 10.0
+    # Opposite shifts, a common shift, then a blink hiding the second iris.
+    d = np.where(i < 8, 0.48 * (1.0 - 2 * s), 0.35)
+    keep = (i < 16) | (s == 0)
+    obs = dict(i=i[keep], s=s[keep], uv=np.c_[5 * np.cos(t) + d, 5 * np.sin(t)][keep], w=np.ones(keep.sum()))
+    offset = convergence(seq, poses, chart, obs)
+    np.testing.assert_allclose(offset[:8], np.tile([0.48, -0.48], (8, 1)), atol=0.025)
+    assert not offset[8:].any()
+    seq.check[0] = True
+    with pytest.raises(ValueError, match="Excluded"):
+        convergence(seq, poses, chart, obs)
+
+
 def test_native_moments_compositing_adjoint(monkeypatch):
     pytest.importorskip("cv2")
     from gaussian_head.raw import ocular

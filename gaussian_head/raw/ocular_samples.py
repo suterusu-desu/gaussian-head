@@ -177,7 +177,37 @@ def fit(S, poses, d, prior):
     return q.x.reshape(2, 5)
 
 
-def initial_ellipse(seq, poses):
+def apparent_depth(lines, maximum):
+    """Triangulate a common sampling depth from rays in two rotating eye frames.
+
+    Each eye has its own lateral offset. Eliminate the offsets before fitting
+    parallax, so a narrow baseline or an eccentric pupil cannot fake depth.
+    This sets the sampling chart only. The refractive lens and its material
+    stay on the measured 3D field.
+    """
+    if not np.isfinite(maximum) or maximum < 9:
+        raise ValueError("Invalid corneal extent")
+    start = min(11.0, maximum)
+    z = start
+    weights = [np.ones(len(u)) for u, _ in lines]
+    for _ in range(10):
+        numer = denom = 0.0
+        for i, (u, d) in enumerate(lines):
+            w = weights[i]
+            center = np.average(u + d * (z - start), axis=0, weights=w)
+            error = np.linalg.norm(u + d * (z - start) - center, axis=1)
+            w = weights[i] = 1.0 / np.sqrt(1.0 + (error / 0.48) ** 2)
+            du = u - np.average(u, axis=0, weights=w)
+            dd = d - np.average(d, axis=0, weights=w)
+            numer -= (w[:, None] * du * dd).sum()
+            denom += (w[:, None] * dd**2).sum()
+        if denom < 0.2:
+            return start
+        z = np.clip(start + numer / (denom + 0.10), 9.0, maximum)
+    return float(z)
+
+
+def initial_ellipse(seq, poses, maximum=15.5):
     """Backproject reliable iris centers into each rotating eye before searching for arcs.
 
     A neutral geometry fit can leave the optical axis several millimeters from
@@ -192,26 +222,83 @@ def initial_ellipse(seq, poses):
         & (obs["eye_conf"] > 0.44)
         & np.isfinite(obs["iris_xy"]).all(-1)
     )
-    prior = np.tile([0.0, 0.0, 5.6, 5.6, 11.0], (2, 1))
+    start = min(11.0, maximum)
+    prior = np.tile([0.0, 0.0, 5.6, 5.6, start], (2, 1))
+    lines = []
     for side in (0, 1):
         ids = np.flatnonzero(valid[:, side])
         if len(ids) < 6:
             raise ValueError(f"Not enough reliable iris centers on side {side}")
         rays = mv(inv[ids, side], np.c_[obs["iris_xy"][ids, side], np.ones(len(ids))])
         src = origin[ids, side]
-        projected = src[:, :2] + rays[:, :2] * ((11.0 - src[:, 2:]) / rays[:, 2:])
+        if not np.isfinite(rays).all() or np.any(np.abs(rays[:, 2]) < 1e-7):
+            raise ValueError("Degenerate iris camera rays")
+        slope = rays[:, :2] / rays[:, 2:]
+        lines.append((src[:, :2] + slope * (start - src[:, 2:]), slope))
+    prior[:, 4] = apparent_depth(lines, maximum)
+    for side, (u, d) in enumerate(lines):
+        projected = u + d * (prior[side, 4] - start)
         prior[side, :2] = np.clip(np.median(projected, 0), -3.0, 3.0)
     return prior
+
+
+def convergence(seq, poses, chart, samples):
+    """Estimate bilateral convergence from the visible borders within each take.
+
+    Gaze supplies one rotation for two eyes. Convergence varies with fixation
+    distance. Estimate only the antisymmetric residual in the training sample
+    masks. Keep the common chart, the Gaussian geometry and the driver intact.
+    """
+    _, origins, inv = poses
+    i, side = samples["i"], samples["s"]
+    if np.any(seq.check[i]):
+        raise ValueError("Excluded observations in binocular calibration")
+    x, y, rx, ry, h = chart[side].T
+    v = mv(inv[i, side], np.c_[samples["uv"], np.ones(len(i))])
+    o = origins[i, side]
+    uv = o[:, :2] + v[:, :2] * ((h[:, None] - o[:, 2:]) / v[:, 2:])
+    sign = 1 - 2 * side
+    result = np.zeros(origins.shape[:2])
+
+    def offset(mask):
+        u = (uv[mask, 0] - x[mask]) / rx[mask]
+        b = (uv[mask, 1] - y[mask]) / ry[mask]
+        direction = sign[mask] / rx[mask]
+        wt = np.sqrt(samples["w"][mask])
+
+        def residual(theta):
+            z = 5.5 * (np.hypot(u - direction * theta[0], b) - 1.0)
+            return np.r_[wt * z * np.sqrt(2.0 / (1.0 + np.sqrt(1.0 + (z / 0.22) ** 2))), 2.5 * theta]
+
+        return least_squares(residual, [0.0], bounds=(-0.75, 0.75)).x[0]
+
+    for a, b in seq.ranges:
+        mask = (i >= a) & (i < b)
+        eyes = [mask & (side == s) for s in range(2)]
+        if any(len(np.unique(i[m])) < 6 or m.sum() < 60 for m in eyes):
+            continue
+        left, right = (offset(m) for m in eyes)
+        # Require two opposing shifts above the edge localization uncertainty.
+        # A common lateral drift usually reflects gaze error or occlusion.
+        if left * right <= 0.0 or min(abs(left), abs(right)) < 0.12:
+            continue
+        shift = offset(mask)
+        result[a:b] = [shift, -shift]
+    return result
 
 
 def limbus(cap, rig):
     """Refine measured iris ellipses against two rounds of radial edge samples."""
     poses = rays(cap, rig)
-    prior = q = initial_ellipse(cap.sequence, poses)
+    center, _, radius, cornea, _ = anatomy(rig)
+    apex = np.linalg.norm(cornea - center, axis=1) + radius
+    prior = q = initial_ellipse(cap.sequence, poses, maximum=float(apex.min()))
     for _ in range(2):
         q = fit(cap.sequence, poses, sample(cap.sequence, poses[0], q), prior)
     p = poses[0]
     H = np.concatenate([p[:, :, :, :2], p[:, :, :, 2:3] * q[None, :, None, 4:5] + p[:, :, :, 3:4]], 3)
+    offset = convergence(cap.sequence, poses, q, sample(cap.sequence, p, q))
+    H[:, :, :, 2] += H[:, :, :, 0] * offset[..., None]
     return q, H, np.linalg.inv(H)
 
 
