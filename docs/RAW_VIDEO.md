@@ -81,7 +81,7 @@ Allow hours for the full optimization. Training runs on the local machine.
 ```powershell
 python -m gaussian_head.raw ../private/footage.json --out ../private/build --gnm-python ../prediction/Scripts/python.exe
 python -m gaussian_head.volumetric.train inspect ../private/build/capture.json
-gaussian-head volumetric-studio ../private/build/ready/actor.json --tracks ../private/build/capture.json
+gaussian-head volumetric-studio ../private/build/final/actor.json --tracks ../private/build/playback/playback.json
 ```
 
 Omit `--gnm-python` for a single environment. The initial manifest rejects
@@ -99,6 +99,18 @@ The build writes source hashes in `inputs.json`, local paths in
 | motion, register, registered | Matched full-resolution renders, render-to-image flow and corrected tracks |
 | response, density, refine | Temporal response fitting, measured coverage and transfer to the dense field |
 | torso, capture, appearance, controls | Tracked shoulder poses, articulated mouth and optics, skin, neck and actor-specific controls |
+| oral, wet, likeness | Measured enamel and tongue, eyelid contact sheets, iris and corneal illumination, view-dependent hair, skin and neck response |
+| combine | Hash-checked calibration archives and strict reload of `final/actor.json` |
+| playback | Camera-matched render and optical-flow check for measured eyelid speed, yielding `playback/playback.json` |
+
+The three material fits work independently from `ready/actor.json`.
+The combiner checks that each uses the same actor, field, controls and driver.
+Retain the build tree. The actor manifest refers to files in several stage
+directories. Use `capture.json` for registered training and evaluation.
+Playback adjusts only the upper-face coefficients of recorded dynamic takes
+when measured motion, projected motion and rendered motion disagree. It sees
+all recorded frames and stays separate from actor training and live controls.
+Report its effect separately from registered evaluation.
 
 Use `--through STAGE` to stop after a stage. Resume with `--start NEXT`
 against the same manifest and output. Input hashes must still match.

@@ -42,6 +42,9 @@ def test_identity_and_motion_are_generated_inside_run(tmp_path):
     assert order.index("landmarks") < order.index("prediction") < order.index("register")
     assert order.index("register") < order.index("response") < order.index("refine")
     assert order.index("torso") < order.index("appearance") < order.index("controls")
+    for name in ("oral", "wet", "likeness"):
+        assert order.index("controls") < order.index(name) < order.index("combine")
+    assert order[-1] == "playback"
     assert "checkpoint" not in descriptor
     with pytest.raises(FileExistsError):
         initialize(folder, data)

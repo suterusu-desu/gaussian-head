@@ -11,7 +11,7 @@ motion with Google GNM Prediction, then trains and calibrates the actor.
 
 ```powershell
 python -m gaussian_head.raw ../private/footage.json --out ../private/run
-gaussian-head volumetric-studio ../private/run/ready/actor.json --tracks ../private/run/capture.json
+gaussian-head volumetric-studio ../private/run/final/actor.json --tracks ../private/run/playback/playback.json
 ```
 
 ## Start with the full actor
