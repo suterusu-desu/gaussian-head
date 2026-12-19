@@ -7,16 +7,24 @@ checkpoints and any derived renders outside the repository.
 
 ## Register fitted performances
 
-Use `python -m gaussian_head.volumetric.train register` to refine a calibrated 383-D driver. This stage takes five dynamic takes and four held view sets. Its output is a new `tracks.npz` containing expressions, gaze, cameras and projected feature tracks. To evaluate it, point a **copy** of the capture descriptor's `driver` at the new archive.
+Use `python -m gaussian_head.volumetric.train register` to refine a calibrated 383-D driver. This stage takes five dynamic takes and four held view sets. Its output is a new `tracks.npz` containing expressions, gaze and cameras. The intermediate passes also store projected feature tracks. To evaluate the result, set `driver` in a **copy** of the capture descriptor to the new archive path.
 
 ~~~sh
 gaussian-head fit project --capture take5 --subject-basis neutral.npz
-python -m gaussian_head.volumetric.train register actor.json capture.json --flow residual.npy --prediction 5 take5/gnm_v4_fits.npz --out registered
+python -m gaussian_head.volumetric.train register actor.json capture.json --render-driver mobile/driver.npz --flow mobile-residual.npy --prediction 5 take5/gnm_v4_fits.npz --out registered
 ~~~
 
 The first line uses [GNM Prediction](DATASET_AND_TRAINING.md) with a calibrated subject and cameras. The second line starts optimization for take 5 with its deployed `expr` and `gaze_deg`. Specify `--prediction` once per replacement take using one-based numbering. Omit it to start from the input driver. Check subject, lens, camera coordinates, frame order and take boundaries before swapping seeds. A matching frame count alone cannot establish alignment.
 
 The descriptor must supply the aligned GLR, eye, lip and iris observations and temporal flow described below. `--flow` is an additional floating-point array of shape `[N,180,180,C]` for the dynamic and held observations in driver order. The first three channels are horizontal and vertical pixel displacements from the **input driver render** toward the captured image, and confidence in [0,1]. Keep this flow paired with the driver that generated it. Changing a seed preserves the original flow reference. This step masks the rendered-to-capture residual on regression frames. Landmark observations remain available for tracking.
+
+### Calibrating a registered actor
+
+The capture driver holds the fitted seed tracks. When flow comes from a different reference render, specify that render's own driver with `--render-driver`. Keep it paired with its residual flow for both passes. Make sure each take's GLR array uses the same landmarks and correspondence order as the fit.
+
+The calibrated path expects a neutral lead-in of five frames per take, aligned subject expressions in `aligned_npz` and subject pose vectors in the held fits. It removes static offsets from the first 350 fitted coefficients and blends their changes with the subject track. Tongue and eye channels have their own handling. It then runs two 360-step passes. One uses render correspondence where eligible, the other uses tracking measurements alone. The final temporal calibration estimates expression, gaze and camera corrections from eligible frames separately per take. The original timing of the measured motion remains in the reference pass.
+
+`--preliminary` runs the earlier single 280-step pass for diagnosis. The raw fitted pose can be far outside a finished actor's trained expression range even with good landmark reprojection. Evaluate the calibrated output against footage before selecting a new driver. A legacy actor may also use later actor-specific corrections.
 
 ## Continue a complete actor
 

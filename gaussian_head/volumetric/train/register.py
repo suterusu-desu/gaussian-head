@@ -46,6 +46,7 @@ def register_temporal_tracks(
     steps: int = 280,
     photo_weight: float = 0.74,
     reg_weight: float = 0.13,
+    center_weight: float = 0.0,
     device: str = "cuda",
     seed: int = 551,
 ) -> Path:
@@ -231,6 +232,8 @@ def register_temporal_tracks(
             return (_rho(xv[2:] + xv[:-2] - 2 * xv[1:-1], 0.09) * time_reg[:, None]).mean()
 
         prior = reg_weight * de.square().mean() + 0.017 * (dg / 4.0).square().mean() + 0.005 * twist.square().mean()
+        if center_weight:
+            prior = prior + center_weight * E[:, :350].square().mean()
         prior = prior + 0.10 * acc(twist[:dyn_n]) + 0.37 * acc(ep / spread) + 0.06 * acc(g[:dyn_n] / 4.0)
         held = prior.new_zeros(())
         for a, b in seq.ranges[5:8]:

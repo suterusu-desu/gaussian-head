@@ -13,6 +13,7 @@ from .data import read_motion
 from .finetune import fit_surface
 from .reconstruct import fit_rest, grow_dense, refine_dense
 from .register import register_temporal_tracks
+from .registration_calibration import calibrated_registration
 from .stages import train_response
 
 
@@ -35,7 +36,9 @@ def main():
         cmd.add_argument("--out", required=True, help="New or empty private output directory")
         if key == "register":
             cmd.add_argument("--flow", type=Path, required=True, help="Rendered-to-capture flow for the input driver")
-            cmd.add_argument("--steps", type=int, default=280)
+            cmd.add_argument("--steps", type=int, help="Steps per pass (360 calibrated, 280 preliminary)")
+            cmd.add_argument("--render-driver", type=Path, help="Driver used to render the flow reference")
+            cmd.add_argument("--preliminary", action="store_true", help="First-pass registration without actor calibration")
             cmd.add_argument(
                 "--prediction", action="append", nargs=2, default=[], metavar=("TAKE", "FITS"),
                 help="One-based take number and calibrated GNM fits .npz. Repeat for multiple takes.",
@@ -85,13 +88,19 @@ def main():
             parser.error("Temporal supervision requires motion_dir/timing.npy")
         params = dict(steps=args.steps, seed=args.seed, rate=args.rate)
     if args.command == "register":
-        if args.steps <= 0:
+        if args.steps is not None and args.steps <= 0:
             parser.error("Steps must be positive")
-        e, g = cap.prediction_seeds(args.prediction)
-        path = register_temporal_tracks(
-            ctx, seq, cap.driver, args.flow, seq.paths.motion_dir / "timing.npy",
-            e, g, out, steps=args.steps,
-        )
+        driver = args.render_driver or cap.driver
+        if args.preliminary:
+            e, g = cap.prediction_seeds(args.prediction)
+            path = register_temporal_tracks(
+                ctx, seq, driver, args.flow, seq.paths.motion_dir / "timing.npy",
+                e, g, out, steps=args.steps or 280,
+            )
+        else:
+            path = calibrated_registration(
+                ctx, cap, driver, args.flow, args.prediction, out, steps=args.steps or 360,
+            )
     elif args.command == "fit":
         path = fit_surface(ctx, cap, out, **params)
     elif args.command == "rest":
