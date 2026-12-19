@@ -1,168 +1,273 @@
-# gaussian-head
+# Gaussian Head
 
-A native volumetric Gaussian head renderer, calibrated capture tools and interactive Qt viewer built on anatomical [google/GNM v4](https://github.com/google/GNM). Keep actor data, training inputs, model weights and review media in a private folder outside Git.
+Build a controllable **3D Gaussian head from eleven videos of one person**. The reconstruction estimates cameras and identity, learns a volumetric field, and fits facial movement and appearance. [Google GNM Head v4 and GNM Prediction](https://github.com/google/GNM) supply anatomy and offline motion estimates. The native CUDA renderer drives the trained head from controls or a registered performance.
 
-## Build a new actor from footage
+**Start here for raw video.** This walkthrough ends with a head you can orbit, pose and compare with the original footage in [Gaussian Studio](docs/VOLUMETRIC_STUDIO.md). The repository includes the pipeline and synthetic tests. Supply your own clips and the public models below. No previous actor, fitted cameras or subject checkpoint is required.
 
-For the two-orbit, five-performance, four-hold capture protocol, start with
-[reconstruction from raw video](docs/RAW_VIDEO.md). The build command
-solves the cameras and identity, fits a free Gaussian cloud, registers
-motion with Google GNM Prediction, then trains and calibrates the actor.
+Already have a build? [Open and validate it](#5-open-and-validate-the-head). For a CPU-only software check, [run the synthetic example](#cpu-smoke-test).
 
-```powershell
-python -m gaussian_head.raw ../private/footage.json --out ../private/run
-gaussian-head volumetric-studio ../private/run/final/actor.json --tracks ../private/run/playback/playback.json
-```
+## 1. Check your footage before training
 
-## Start with the full actor
+Use one subject, a pale neutral background, consistent lighting, **720 × 720 RGB at 24 fps**, and exactly the frame counts below. Keep the hair, ears and chin in frame during full-head shots. Keep a relaxed closed mouth, open eyes and a fixed expression through the neutral sweeps. Start each performance with five neutral frames.
 
-Use the **volumetric** commands for a calibrated head. They load the actual response, optical transport, mouth, skin, shoulder and expression controls from the supplied archives. A separate small synthetic example below exercises the basic pipeline.
+| Files under `video/`, in capture order | Frames per file | What to record |
+| --- | ---: | --- |
+| `orbit.mp4` | 240 | Full level orbit, starting face-on |
+| `vertical.mp4` | 240 | Crown to under-chin sweep overlapping the level orbit |
+| `quiet.mp4` | 192 | Frontal blink, closed-mouth smile, lip purse and round mouth |
+| `front.mp4` | 240 | Frontal jaw opening, brow lift, speech, grin, snarl, wink and gaze |
+| `right.mp4`, `left.mp4` | 240 | Right and left three-quarter expression performances |
+| `macro.mp4` | 240 | Close-up of the eyes, lips, teeth and changing gaze |
+| `closed.mp4`, `grin.mp4`, `vowel.mp4` | 240 | Move the camera around each sustained pose. Hold closed eyes, a toothy grin and an open vowel in separate clips. |
+| `gaze.mp4` | 240 | Close eye study with changing gaze |
 
-```powershell
-uv pip install -e ".[cuda,ui,review]"
-gaussian-head volumetric-studio ../private/actor.json --tracks ../private/capture.json
-```
+**Timing matters as much as length.** The fitter assigns meaning to specific frames. For example, it samples the quiet smile at frames 96–113 and the lip purse at 154–166, counting from zero. The frontal brow lift uses frames 38–45. A different performance at those times teaches the wrong controls even if all files decode.
 
-Drag to orbit. Try **B** to blink, then play a matched take or an independent study. Omit `--tracks` to use only live controls and independent tests.
+Before capturing another person, review the [capture protocol](docs/RAW_VIDEO.md#inputs), [pose windows](gaussian_head/volumetric/train/calibrate_controls.py) and [tracking crop assumptions](gaussian_head/raw/tracking.py). For existing footage with other timing or framing, adapt the calibration and tracking code first. This release targets this specific sequence.
 
-- [Native viewer and controls](docs/VOLUMETRIC_STUDIO.md)
-- [Replay, comparison, packaging and checks](docs/RETENTION.md)
-- [Training from registered observations](docs/VOLUMETRIC_TRAINING.md)
+## 2. Set up the two Python environments
 
-## Fit a new capture
+The commands below use **PowerShell on Windows** from the repository root, [uv](https://docs.astral.sh/uv/), Git and an NVIDIA GPU. Use a fresh shell and a short, private working path outside the checkout. The example puts the clips, environments and results beside the repository. Run the setup blocks in order. If a command fails, fix it before continuing.
 
-For a real capture, `gaussian-head fit` now selects [Google GNM Prediction](https://github.com/google/GNM/blob/main/gnm/prediction/README.md) by default. Install its [fitting dependencies](docs/DATASET_AND_TRAINING.md) first. The GLR landmarks, GMR initialization and temporal or multi-view fit provide measurements for registration. Studio uses the resulting rig and calibrated actor without running those predictors at display time. An existing registered take can be replayed without refitting it.
-
-Use one continuous performance or a synchronized set of views of a single pose per fit. Keep the calibrated subject, cameras and original takes when comparing changes. The basic quick-start training commands below do not recreate a finished actor from a new fit.
-
-The graph below describes the research stages. The available entry points resume from specific registered inputs or retained fields. The library does not automate every stage from arbitrary videos.
-
-## Volumetric training stages
-
-```text
-  Calibrated multi-view neutral orbit + dynamic performance & stereo captures
-                 │
-                 ▼
-  1. Free-Space 3DGS + SH3 ──► Unconstrained multiview 3DGS preserving full hair volume, curls, wisps, and ears
-                 │
-                 ▼
-  2. Attach & Separate ──────► Exact closest-simplex GNM attachment + volumetric hair/ear separation from skin
-                 │
-                 ▼
-  3. Canonical Rest & Split ─► Canonical volumetric rest field + adjoint-visibility neutral subdivision + mobile recombine
-                 │
-                 ▼
-  4. Motion-Aware Density ───► Adjoint error scan across dynamic poses + 1-axis/2-axis moment-matched growth (~725k splats)
-                 │
-                 ▼
-  5. Temporal Registration ──► Split-deconfounded GNM v4 inverse rig (GLR-729 + iris/lid/lip arcs + bidirectional flow)
-                 │
-                 ▼
-  6. Response & Refined ─────► 4-part articulated volumetric Response -> densified Refined + rigid dental arches
-                 │
-                 ▼
-  7. Articulate & Dental ────► Frontalis brow tissue + corneal Reflection + Dental & Aperture crown support
-                 │
-                 ▼
-  8. Ocular / Skin / Strain ─► Meridional Snell Lens + Oculus/Window/LidField/Pigment/Incident + Surface + Strain
-                 │
-                 ▼
-  9. Jowl / Cervical / Hair ─► Lower jaw continuum + Cervical/Collar tissue + luminance-neutral static Hair SH3
-                 │
-                 ▼
- 10. Controls & Packaging ───► Frame-independent semantic + OpenXR-68 actions.npz + SHA-256 extension packaging
-```
-
-Run `gaussian-head volumetric-stages` to inspect the registered training stage table programmatically.
-
-## Key Technical Invariants
-
-1. **Volumetric 3D Gaussians with full 3×3 covariance & footprint transport:** Transports full volumetric covariances ($L = (J_b R)\operatorname{diag}(s)$, $\Sigma = L L^\top$) with closed-form 2D polar decomposition, $C^\infty$ singular-stretch bounds (`[0.48, 2.05]`), non-cross-seam JBS blending, and 24-NN ridge-affine `Footprint` integration with leverage control.
-2. **Real photographed hair volume & ear separation:** Free-space multiview 3DGS reconstructs the full silhouette, curls, wisps, and pinna before surface attachment, preserving `PART_HAIR` anisotropy and static luminance-neutral SH3 calibration.
-3. **Physical corneal refraction & factored angular reflection:** Traces meridional Snell ray bundles through the anterior cornea with exact analytical spatial Jacobians into ocular Gaussian covariances, paired with factored spherical-lobe directional specular integration (`angular_integral`), palpebral `LidField` / `Tension` / `Fringe` / `Pin` / `Lamina` / `Strand` eyelid transport, and `Sky` / `Prism` / `Stroma` / `RestLight` calibration.
-4. **Rigid SE(3) dental arches & multi-stage oral interior:** Pins upper maxilla rigidly and projects lower mandible via proper rigid SE(3) fitting, paired with `Cavity` and 7-stage oral/enamel/vermilion/occlusal/sublingual finish modules.
-5. **Decoupled hairline & brow stability:** Combines continuous cranial attenuation, `MidPressure` + `PressureTransport`, `Arc` + `Fibers`, `Elevation` / `Brow`, `Canthus`, `Cranial` forelock lock, and `BrowGlint` with unmasked all-visible-Gaussian verification across `y ∈ [-61, -36] mm` (explicitly verifying full hair/fringe volume exists alongside sub-0.01 mm blink stability).
-6. **Real-time NVRTC + CUDA Graph playback:** Compiles 4 device-only C++17 kernels (`orient_field`, `skin`, `parent_delta`, `face_properties`) in-process via NVRTC and captures the full deformation graph with a TorchDispatch buffer-liveness reuse pass (`Audit`/`Reuse`), achieving bit-exact parity with eager execution.
-
-## Quick Start
-
-### 1. Install
+The reference machine had a 16 GB RTX 5080. Budget several hours for fitting and tens of GiB of free space for the environments, model cache, intermediate fields and review arrays. The first nine stages through `observations` took about 13 minutes and wrote about 5 GiB on this machine. These figures describe one capture. We haven't measured a minimum VRAM requirement.
 
 ```powershell
-uv venv --python 3.12
-uv pip install -e ".[dev]"
-
-# For CUDA GPU rasterization (install PyTorch CUDA for your toolkit + gsplat) and live Qt6 studio:
-# uv pip install -e ".[cuda,ui]"
-
-# Optional: official Google GNM v4 library (recommended in a dedicated sidecar venv):
-# uv pip install -e ".[gnm-fit]" "google-gnm[predict] @ git+https://github.com/google/GNM.git"
+$work = Join-Path (Split-Path -Parent (Get-Location).Path) "head-work"
+New-Item -ItemType Directory -Force -Path "$work\video" | Out-Null
+$py = "$work\render\Scripts\python.exe"
+$gh = "$work\render\Scripts\gaussian-head.exe"
+$pred = "$work\predict\Scripts\python.exe"
+$manifest = "$work\footage.json"
+$run = "$work\run-01"
 ```
 
-### 2. Run Native Full Volumetric Inference (External Private Runtime Config)
-
-Keep all actor checkpoints, rest fields, and calibration archives outside Git and point to them with an external JSON file (`AssetContext.from_json`):
+Place the eleven files in `$work\video` using the filenames in step 1. Use fresh environment directories. The first environment runs tracking, training and Studio. The second runs the `landmarks` and `prediction` stages. The [pinned GNM revision](https://github.com/google/GNM/tree/6b06df1cf3d49e4fb506f16d58158643acb2f737) matches the source and fitter data used for the reference build.
 
 ```powershell
-# Inspect the 10-stage volumetric training pipeline registry
-gaussian-head volumetric-stages
+uv venv --no-project --python 3.12 "$work\render"
+uv pip install --python $py --index-url https://download.pytorch.org/whl/cu130 "torch==2.10.0+cu130"
+uv pip install --python $py -e ".[raw,cuda,ui,review]" "gsplat==1.5.3" "pycolmap==4.2.1" "ai-edge-litert==2.4.1" "setuptools<81" packaging "backports.strenum==1.2.8"
 
-# Render any semantic pose preset with the native VolumetricStage (NVRTC + CUDA Graph)
-gaussian-head volumetric-render ./private/runtime_config.json --preset grin --yaw 30 --resolution 800 --out ./private/out/grin.png
-
-# Run unmasked all-visible-Gaussian blink & hairline band verification (0 deg, -30 deg, +30 deg)
-gaussian-head volumetric-verify ./private/runtime_config.json --resolution 800 --out ./private/out/verify
+uv venv --no-project --python 3.13 "$work\predict"
+$google = "google-gnm[predict] @ git+https://github.com/google/GNM.git@6b06df1cf3d49e4fb506f16d58158643acb2f737"
+uv pip install --python $pred -e ".[gnm-fit]" $google "ai-edge-litert==2.5.0" "backports.strenum==1.2.8"
+uv pip check --python $py
+uv pip check --python $pred
+& $pred -c "from gaussian_head.raw import prediction_fit; from gnm.prediction.predictors import landmarks, gmr; print('Prediction imports OK')"
 ```
 
-### 3. Run the Self-Contained Synthetic End-to-End Pipeline (CPU or CUDA)
+Each Python version needs its own LiteRT binary. Keep native packages from either environment off the other's `PYTHONPATH`. The `backports.strenum` pin avoids an incompatible Python version constraint in 1.3.1.
 
-No private actor data or downloads are required to run the synthetic end-to-end smoke flow:
+### Verify the CUDA backend
+
+The example uses [CUDA 13.0 PyTorch wheels](https://pytorch.org/get-started/previous-versions/) and [gsplat 1.5.3](https://github.com/nerfstudio-project/gsplat/tree/v1.5.3). Installing the Python packages alone can leave the CUDA extension unbuilt. **For the Windows configuration above, follow the [tested MSVC build](docs/WINDOWS_GSPLAT.md) before continuing** unless you already have a matching binary. The reference system used Visual Studio 2022 Build Tools, the Windows SDK and CUDA Toolkit 13.3.
+
+If you have a compatible `gsplat_cuda.pyd`, set `$env:GSPLAT_CUDA_DIR` to its containing directory. A working gsplat install with its own native backend needs no override. The following check rasterizes a Gaussian and computes a gradient with respect to its color.
+
+<details>
+<summary>Run the CUDA check before a long reconstruction</summary>
 
 ```powershell
-gaussian-head doctor
-gaussian-head init-synthetic ./demo-project --resolution 32
-gaussian-head fit ./demo-project --capture ./demo-project/data/capture --backend torch --steps 60
-gaussian-head train-canonical ./demo-project --capture ./demo-project/data/capture --epochs 6 --device auto
-gaussian-head train-response ./demo-project --capture ./demo-project/data/capture --canonical ./demo-project/checkpoints/canonical.pt --steps 40 --with-cornea --with-finish --with-strain --device auto
-gaussian-head calibrate-controls ./demo-project --fits ./demo-project/data/capture/gnm_v4_fits.npz --capture ./demo-project/data/capture
-gaussian-head verify ./demo-project --checkpoint response --render --resolution 64
-gaussian-head studio ./demo-project --checkpoint response --test
+@'
+import torch
+from gaussian_head.volumetric.raster import ensure_gsplat
+if not torch.cuda.is_available():
+    raise RuntimeError("Install a CUDA build of PyTorch and check the NVIDIA driver")
+rasterize, _ = ensure_gsplat()
+def gpu(data):
+    return torch.tensor(data, dtype=torch.float32, device="cuda")
+color = gpu([[1, 0, 0]]).requires_grad_()
+rgb, alpha, _ = rasterize(
+    means=gpu([[0, 0, 2]]), quats=gpu([[1, 0, 0, 0]]),
+    scales=gpu([[0.1, 0.1, 0.1]]), opacities=gpu([0.8]), colors=color,
+    viewmats=torch.eye(4, device="cuda")[None],
+    Ks=gpu([[[32, 0, 16], [0, 32, 16], [0, 0, 1]]]), width=32, height=32)
+rgb.sum().backward()
+assert alpha.max() > 0 and color.grad.abs().sum() > 0
+print("gsplat forward and backward OK on", torch.cuda.get_device_name())
+'@ | & $py -
 ```
 
-## Package Layout
+</details>
 
-| Module / Package | Responsibility |
+## 3. Create the private input manifest
+
+This block downloads or reuses the official GNM v4 head, locates the 68-point landmark file and fitter vertex groups, and extracts the [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) model used for initial tracking. The 478-point detector and GNM's 729-point GLR model do different jobs. Keep both. GNM Prediction fetches additional model weights on first use.
+
+Run this once. It writes `footage.json` without overwriting an existing manifest. To keep your own filenames, edit its video paths before starting. Paths are relative to the manifest unless absolute. See the [manual JSON example](docs/RAW_VIDEO.md#inputs) if you already have the dependencies.
+
+<details>
+<summary>PowerShell · resolve model paths and write footage.json</summary>
+
+```powershell
+@'
+from pathlib import Path
+import hashlib, io, json, os, sys, urllib.request, zipfile
+from gnm import gnm_specs
+from gnm.prediction import gnm_loader
+from gnm.shape import gnm_data_loader, gnm_numpy
+
+work = Path(sys.argv[1])
+root = Path(gnm_numpy.__file__).resolve().parents[1]
+gnm_loader.load_gnm_from_remote(gnm_numpy.GNM,
+    version=gnm_specs.GNMMajorVersion.V4, variant=gnm_numpy.GNMVariant.HEAD)
+head = Path(str(gnm_data_loader.get_default_gnm_cache_dir())) / "v4_0/gnm_head.npz"
+groups = root / "prediction/data/fitter/vertex_groups"
+sparse = root / "shape/data/landmarks/head_sparse_68.txt"
+for path in (head, sparse, groups / "eyelid_keepabove.npz"):
+    if not path.is_file():
+        raise FileNotFoundError(path)
+
+url = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+with urllib.request.urlopen(url, timeout=60) as response:
+    with zipfile.ZipFile(io.BytesIO(response.read())) as bundle:
+        mesh = bundle.read("face_landmarks_detector.tflite")
+if hashlib.sha256(mesh).hexdigest() != "c7d54204ce0448474c7f3fa9af494787c0965cbdd6f20fc72867e43046bd43d5":
+    raise ValueError("Unexpected landmark model")
+model = work / "face_landmarks_detector.tflite"
+if model.exists() and model.read_bytes() != mesh:
+    raise FileExistsError(model)
+if not model.exists():
+    model.write_bytes(mesh)
+
+config = dict(
+    horizontal="video/orbit.mp4", vertical="video/vertical.mp4",
+    dynamic_raw=["video/" + name + ".mp4" for name in ("quiet","front","right","left","macro")],
+    held_raw=["video/" + name + ".mp4" for name in ("closed","grin","vowel","gaze")],
+    gnm_model=str(head), landmarks=str(sparse), vertex_groups_dir=str(groups),
+    mesh_tflite=model.name,
+)
+if os.environ.get("GSPLAT_CUDA_DIR"):
+    config["gsplat_cuda_dir"] = str(Path(os.environ["GSPLAT_CUDA_DIR"]).resolve(strict=True))
+with (work / "footage.json").open("x", encoding="utf-8") as f:
+    json.dump(config, f, indent=2)
+'@ | & $pred - $work
+```
+
+</details>
+
+## 4. Reconstruct the actor
+
+Run from the repository root. Choose an empty output folder. Start by decoding all eleven clips and checking their format.
+
+```powershell
+& $py -m gaussian_head.raw $manifest --out $run --gnm-python $pred --through prepare
+```
+
+Expect 361 neutral views, five takes totaling 1,152 frames, and four held studies sampled at 81 frames each. Check `capture/sources.json` against the intended order. Camera registration later filters the held views. If a clip, its timing or the manifest changes, start in a new output directory.
+
+```powershell
+& $py -m gaussian_head.raw $manifest --out $run --gnm-python $pred --start cameras
+```
+
+For a single invocation in a **new** folder, use this command instead of the two above.
+
+```powershell
+& $py -m gaussian_head.raw $manifest --out $run --gnm-python $pred
+```
+
+### Progress and recovery
+
+The [raw runner](gaussian_head/raw/pipeline.py) records completed subprocesses, elapsed seconds and exit codes in `history.jsonl`. The last line describes the last **finished** subprocess. Look for `begin` and `complete` in the console to identify the current stage.
+
+| Stages, in execution order | What to inspect |
 | --- | --- |
-| `gaussian_head/volumetric/` | Full volumetric 3DGS runtime: `context.py` (`AssetContext` + SHA-256 verification), `raster.py` (`gsplat` + SH3 + pinhole camera), `base_rig.py` (`OfficialGNMRig`, `BaseAvatarState`, `BlockDiagonalDeltas`, `cage_weight`), `material.py` (`Material`, `Footprint`, `portrait`, `install_hair_sh`), `response.py` (`Response`, `Refined`, `Frontalis`, `Articulate`, `Aperture`, `Dental`), `optics.py` (`Lens`, `Oculus`, `Reflection`, `Window`, `Pigment`, `Incident`, `Scatter`, `PupilLight`, `Sky`, `Prism`, `Stroma`, `RestLight`), `eyelids.py` (`LidField`, `Rim`, `Tension`, `Fringe`, `Pin`, `Strand`, `Lamina`), `oral.py` (`Cavity`, `EnamelFinish`..`SublingualFinish`), `skin_neck.py` (`Surface`, `Strain`, `Limit`, `Mentalis`, `Jowl`, `Cervical`, `Collar`, `Recovery`, `Cast`, `install_auricle`), `controls.py` (`VolumetricController`), `hooks.py` (`MidPressure`, `PressureTransport`, `Arc`, `Fibers`, `Elevation`, `Canthus`, `Cranial`, `BrowGlint`), `loader.py` (`restore_volumetric_model`), `stage.py` (`VolumetricStage`), `scores.py` (`play`, `rotate`, `cases`, `sustained`, `alma`, `closure`), `parity.py` (stage-by-stage parity & unmasked band audit). |
-| `gaussian_head/volumetric/accel/` | In-process NVRTC C++17 compiler (`device.py`), 4 CUDA kernels (`material.cu`), compiled forward charts (`charts.py`), live accelerated transport/radiance (`live.py`), and TorchDispatch CUDA Graph buffer reuse (`reuse.py`). |
-| `gaussian_head/volumetric/train/` | Capture loading, registered rest and density reconstruction, response fitting, full actor fine-tuning and stage-specific training functions. |
-| `gaussian_head/{rig,optics,losses,dataset,fit,model,train,controls,verify,studio,manifest,cli}.py` | Self-contained synthetic/quick-start pipeline, `google/GNM` v4 fitting backend, live Qt6 viewer, project manifest, and unified `gaussian-head` CLI. |
+| `prepare` → `observations` | Check `capture/scene.json` for recovered views and reprojection error. Inspect the footage if cameras fail or tracking loses the face. |
+| `cloud` → `rest` | Fit the free Gaussian cloud, bind it to the subject, train the parent, run GNM Prediction and build the rest field. |
+| `motion` → `refine` | Register motion, train the response, measure where new Gaussians are needed and refine the denser field. |
+| `torso` → `controls` | Fit shoulder motion, appearance and independent controls. `capture.json` now describes the registered sequence. |
+| `oral` → `combine` | Calibrate the mouth, eyes, skin and hair. Reload `combined/actor.json` as the comparison point for the eye fit. |
+| `refine_eyes` → `playback` | Fit lid, lens and reflection motion. Write `final/actor.json` and a separate playback track. |
 
-## What the checks establish
+For a second checkpoint after decoding, add `--through observations` to the `--start cameras` command. Continue with `--start cloud` after inspecting the camera solve.
 
-A frozen actor can be tested against an independent lossless reference by replaying identical registered cameras and poses. The command reports every differing frame, returns a failing status above the chosen tolerance and records source error separately. The fixed-camera audit probes geometry and compositing visibility across the full forehead band. Review the films as well. A stable silhouette alone cannot establish correct eyelid contact, gaze direction, tooth visibility or skin detail.
+- **Camera registration fails.** Check the orbit for cuts, repeated views, changes in expression or missing overlap. The solver needs all 240 level views before adding the vertical sweep.
+- **LiteRT fails to load.** Check which Python ran the failed stage in `history.jsonl`. Confirm that it can import `ai_edge_litert.interpreter` without borrowing packages from the other environment.
+- **An interrupted stage left files behind.** Preserve partial output before retrying that stage with `--start STAGE`. To continue past a successful stage, start at the next one. Keep the original paths and input hashes. Use the names in the [stage list](docs/RAW_VIDEO.md#build-and-inspect) for recovery. `gaussian-head volumetric-stages` prints ten broader research categories.
 
-A new fit is a separate experiment. Preserve the approved model and compare both full heads throughout each motion before promoting a candidate. A match on a retained actor does not establish reproduction of that actor from raw footage.
+## 5. Open and validate the head
 
-## Testing & Packaging
+Keep the build tree, model files and environments together. `final/actor.json` points to assets across the run. The top-level `actor.json` is an intermediate configuration. To reopen a build in a new shell, restore the path variables in step 2 and set `$run` to the existing directory.
 
 ```powershell
-$env:CUDA_VISIBLE_DEVICES = "-1"
-pytest -v
+$actor = "$run\final\actor.json"
+$registered = "$run\capture.json"
+$playback = "$run\playback\playback.json"
+& $py -m gaussian_head.volumetric.train inspect $registered
+& $gh volumetric-studio $actor --tracks $registered
+```
+
+1. **Compare against the capture.** Select a take and press **Space**. The original frames and the rendered pose share a camera. Use **D** for the difference view and the arrow keys to step through blinks, turns, speech and releases. Drag to orbit the fitted pose. Double-click to restore the matched camera.
+2. **Test independent motion.** Choose **Live** or launch `& $gh volumetric-studio $actor`. Press **B** to blink. Try a smile reversal with the jaw held open, then change gaze with the mouth held still. Inspect eyelid contact, catchlights, teeth, cheek motion and the silhouette from several angles.
+3. **Check corrected playback separately.** Run `& $gh volumetric-studio $actor --tracks $playback`. This track can adjust upper-face controls using the recorded images. Use `capture.json` for training and registered evaluation. Live controls work without either track.
+
+### Save evidence
+
+```powershell
+& $gh volumetric-render $actor --preset grin --yaw 30 --resolution 800 --out "$run\grin.png"
+& $gh volumetric-verify $actor --resolution 800 --out "$run\blink"
+& $gh volumetric-replay $actor $registered --out "$run\replay"
+```
+
+- Open the full-head blink and difference plates at 0° and ±30°. `blink/volumetric_verify.json` measures all visible Gaussians in the forehead band regardless of label. A deliberate brow lift checks that the measurement can detect real movement.
+- Replay writes `rgb.npy` and `report.json` in a fresh output folder. Allow about 2.54 GiB for 1,752 RGB frames. Use [lossless reference comparison](docs/RETENTION.md) only when the source rows, poses and cameras match. Compare new fits visually in motion, including oblique angles and transition frames.
+
+## What has been reproduced
+
+One private eleven-clip build recovered 361 neutral views, 1,152 performance frames and 239 held views. It produced a 769,456-Gaussian actor with live controls. The build ran in stages during development. Later fits reused verified intermediate outputs from those clips. A separate installed-package run reached `observations` in one invocation. We have yet to verify all 31 stages in a single uninterrupted run from a clean install.
+
+In a fresh setup using the instructions above, the decoded training, neutral and held arrays matched the previous run byte for byte. The new Windows extension rendered the existing actor, passed the blink audit and replayed all 1,752 registered views.
+
+Treat the counts as reference points. Camera solutions, accepted held views and GPU training can vary. The reference build still showed softer eyelids, oversized reflections at high gaze, uneven tooth edges and a strip below the neck in some matched views. A passing blink check or a low average image error cannot establish visual parity.
+
+## CPU smoke test
+
+<details>
+<summary>Exercise a small synthetic project without footage, a GPU or GNM downloads</summary>
+
+Use a fresh `../demo-project` path. This checks the basic CLI, a small fitting and training loop, verification and headless Studio startup. `doctor` can report that CUDA or the interactive UI is unavailable in this environment. The demo checkpoints use the synthetic project format. Use the raw runner above for a full volumetric actor.
+
+```powershell
+uv venv --no-project --python 3.12 ..\head-demo-env
+$demo = "..\head-demo-env\Scripts\gaussian-head.exe"
+uv pip install --python ..\head-demo-env\Scripts\python.exe -e ".[dev]"
+& $demo doctor
+& $demo init-synthetic ../demo-project --resolution 32
+& $demo fit ../demo-project --capture ../demo-project/data/capture --backend torch --steps 60
+& $demo train-canonical ../demo-project --capture ../demo-project/data/capture --epochs 6 --device cpu
+& $demo train-response ../demo-project --capture ../demo-project/data/capture --canonical ../demo-project/checkpoints/canonical.pt --steps 40 --with-cornea --with-finish --with-strain --device cpu
+& $demo calibrate-controls ../demo-project --fits ../demo-project/data/capture/gnm_v4_fits.npz --capture ../demo-project/data/capture
+& $demo verify ../demo-project --checkpoint response --render --resolution 64 --device cpu
+& $demo studio ../demo-project --checkpoint response --test
+```
+
+</details>
+
+## Development
+
+For the repository tests, use a development environment at the repository root. Restore GPU visibility before returning to training.
+
+```powershell
+uv venv --no-project --python 3.12 ..\head-tests
+$testPy = "..\head-tests\Scripts\python.exe"
+uv pip install --python $testPy -e ".[dev,ui,review]"
+$previous = $env:CUDA_VISIBLE_DEVICES
+try {
+    $env:CUDA_VISIBLE_DEVICES = "-1"
+    & $testPy -m pytest -q
+} finally {
+    $env:CUDA_VISIBLE_DEVICES = $previous
+}
 uv build
 ```
 
-## References & Acknowledgments
+## Further reading
 
-- **Google GNM v4 (Gaussian/Generic Neural Morphable Head Model):** Google Research, [`google/GNM`](https://github.com/google/GNM) (Apache-2.0) — canonical 17,821-vertex / 35,324-triangle head topology, 4-joint FK/LBS, 383-D expression PCA manifold, 68-OpenXR blendshape conversion, `GLR-v4` 729-point landmarks, `GMR-v4`, two-sphere eyeball collision, and `5×19` `sticky_lips` contact grids.
-- **3D Gaussian Splatting:** B. Kerbl, G. Kopanas, T. Leimkühler, and G. Drettakis, *"3D Gaussian Splatting for Real-Time Radiance Field Rendering,"* ACM Transactions on Graphics (SIGGRAPH 2023).
-- **GaussianAvatars:** S. Qian, T. Kirschstein, L. Schoneveld, D. Davoli, S. Giebenhain, and M. Nießner, *"GaussianAvatars: Photorealistic Head Avatars with Rigged 3D Gaussians,"* CVPR 2024.
-- **SurFhead:** J. Lee, K. Kim, et al., *"SurFhead: Affine Rig Blending for Geometrically Accurate 2D Gaussian Surfel Head Avatars,"* ICLR 2025.
-- **gsplat:** V. Ye, R. Li, J. Kerr, et al., *"gsplat: An Open-Source Library for Gaussian Splatting,"* JMLR 2025 ([`nerfstudio-project/gsplat`](https://github.com/nerfstudio-project/gsplat), Apache-2.0).
+- [Raw video and model inputs](docs/RAW_VIDEO.md) · [Raw reconstruction source](gaussian_head/raw/)
+- [Studio controls](docs/VOLUMETRIC_STUDIO.md) · [Replay and packaging](docs/RETENTION.md)
+- [Training from registered observations](docs/VOLUMETRIC_TRAINING.md) · [Basic dataset and standalone fitting](docs/DATASET_AND_TRAINING.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Volumetric runtime](gaussian_head/volumetric/) · [Tests](tests/)
 
-## Documentation & License
+Research references include [GNM Head](https://arxiv.org/abs/2607.23687), [GNM Prediction](https://github.com/google/GNM/tree/main/gnm/prediction), [3D Gaussian Splatting](https://arxiv.org/abs/2308.04079), [GaussianAvatars](https://arxiv.org/abs/2312.02069), [SurFhead](https://arxiv.org/abs/2410.11682) and [gsplat](https://www.jmlr.org/papers/v26/24-1476.html).
 
-- [Architecture & Verification Contract](docs/ARCHITECTURE.md)
-- [Dataset Format & Training Guide](docs/DATASET_AND_TRAINING.md)
-- [LICENSE](LICENSE) — MIT License
-- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — upstream dependency licenses
+The source is [MIT licensed](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for external dependencies. Keep footage, model weights, generated actors and review media outside Git.
