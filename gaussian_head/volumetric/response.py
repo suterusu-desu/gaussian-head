@@ -756,6 +756,8 @@ class Dental(Articulate):
                 c = self.cast.apply(V, pose, c)
             if hasattr(self, "relief"):
                 c = self.relief.apply(x, W, c)
+            if hasattr(self, "skin_support"):
+                c = self.skin_support.apply(x, W, c, e)
             if fade:
                 c, o = self.display(x, W, c, o)
             state = (x, cov, o, c)

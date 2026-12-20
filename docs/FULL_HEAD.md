@@ -72,6 +72,28 @@ The live lid correction also checks each eye's measured 3D coverage. When both m
 
 The 728,366-splat build passed 672 fixed-camera frames at 1,152 pixels. The visible fringe remained stationary during pure, raised-brow and upward-looking blinks. The deliberate brow lift produced 2.09 pixels of travel in the same spatial band. Those tests address motion leakage. Check eye reflections at steep gaze, oral shadow during a held-jaw reversal, and hair and neck edges in profile before accepting the result.
 
+## Optional multiview skin calibration
+
+Use this after the full-head run finishes if skin becomes mottled as you turn the camera during a smile or open-jaw expression. It needs the completed actor with skin recovery, signed jaw controls, the original registered capture, and its training images. Keep the run in place. Start with two unused directory names. The GPU measurement pass used about 1.4 GB of scratch space for the guided run. The fit runs on CPU.
+
+```powershell
+$actor = "$run\final\actor.json"
+$registered = "$run\capture.json"
+$scratch = "$run\skin-measurements"
+$variant = "$run\skin-calibrated"
+& $py -m gaussian_head.raw.skin_support gather $actor $registered $scratch
+if ($LASTEXITCODE) { throw "Skin measurement failed" }
+& $py -m gaussian_head.raw.skin_support fit $actor $registered $scratch --out $variant
+if ($LASTEXITCODE) { throw "Skin fit failed" }
+& $gh volumetric-studio "$variant\actor.json" --tracks $registered --whole-head
+```
+
+The first pass measures which skin Gaussians contributed to a sample of training photographs. The second fits a shared expression basis and estimates how well the recorded views cover each combination of camera direction and facial motion. Where coverage is weak, the live renderer limits changes in skin color using that fit and the neutral orbit. A separate check for unfamiliar lower-face controls limits excessive darkening along the sides of the jaw. The color correction leaves geometry and opacity intact.
+
+The new actor also has a smoother jaw and smile control table. If downward diagonal looks are missing and the measured axes have enough samples, it estimates the two diagonals relative to a single resting gaze.
+
+Keep `$variant\actor.json`, `actions.npz`, `skin.npz` and `fit.json` together. The actor still references the original run. To compare, launch the same command with `$actor`. Use **Live** for wide smiles at both profiles, sustained jaw opening through a frown and smile, and looking down to each side. Registered playback bypasses those live controls. Check for softer stubble, residual neck shadows, lower lip clearance and eyelid contact. The calibration cannot restore missing silhouette detail or correct a poor blink endpoint.
+
 ## Review the result
 
 Compare the complete original, baseline and candidate on the same lens and clock. Review every transition at speed. Include entire head turns, high and low angles, hair and neck silhouettes, independent gaze, blink onset and reopening, cheek folds, lash definition, tooth edges and jaw reversals. Use separate fixed cameras for blink rest, midpoint, peak and return, with full-frame difference maps. Check all visible splats inside the anatomical fringe band regardless of material label. Keep pure-blink drift below 0.01 pixel. Confirm that eyebrows can still rise independently.

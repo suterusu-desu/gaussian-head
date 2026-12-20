@@ -231,6 +231,8 @@ Watch at 24 fps. Each frame shows the original exposure, the rendered head throu
 
 Keep `final/actor.json` as the primary result. The optional [eye and mouth calibration](docs/RAW_VIDEO.md#additional-camera-and-expression-studies) fits a second actor from the same eleven videos. A separate command lets you add upward or sideways gaze evidence, mouth corners and a laughing jaw study when available. Both variants load the original actor and keep their own measurements. Compare them in the same camera before choosing one.
 
+For a completed full-head run, try the [multiview skin calibration](docs/FULL_HEAD.md#optional-multiview-skin-calibration) if turning during a smile produces streaks along the jaw. It builds a separate actor using the original photographs and checkpoint, and also refits joint jaw and smile motion and missing downward gaze diagonals. Test it with the live controls as well as registered playback.
+
 ## What has been reproduced
 
 **R29 guided full-head build.** A staged reconstruction used eleven complete videos, a fixed neutral guide derived from earlier work and 21 additional studies. It produced a live 728,366-Gaussian actor. The run registered 361 neutral views, 1,152 performance frames and 266 views of held poses. All 815 accepted extra training views contributed to the response fit or refinement. None of the 277 reserved extra views entered those draws. See the [R29 inputs and verification limits](docs/FULL_HEAD.md#guided-r29-run).

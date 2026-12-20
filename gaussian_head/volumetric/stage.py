@@ -213,6 +213,10 @@ class VolumetricStage:
             from .maxilla.runtime import install as install_maxilla
 
             install_maxilla(self, self.ctx.resolve_calibration("maxilla"))
+        if "skin_support" in self.ctx.calibration:
+            from .skin_support import SkinSupport
+
+            self.net.skin_support = SkinSupport(self.A, self.ctx.resolve_calibration("skin_support"), ckpt_path)
         if accelerate:
             self.deploy = install_live(self.net)
 
