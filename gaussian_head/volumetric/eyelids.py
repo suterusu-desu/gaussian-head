@@ -21,6 +21,30 @@ def gate(x: torch.Tensor) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
+def margin_trust(pose, rest, novelty):
+    """Bound extrapolation when both margins descend past the trained blink.
+
+    In an ordinary blink the upper lid travels toward the lower rim while
+    the lower rim stays close to rest or rises. Some sparse tracks translate
+    both down. Near the end of that stroke, a lid field trained on the first
+    motion can carry dark lashes through cheek tissue. Fade its correction
+    only where the eye is outside the measured 3D coverage as well.
+    """
+    def levels(vertices):
+        return vertices[:, 2:7, 1].mean(1), vertices[:, 11:16, 1].mean(1)
+
+    upper, lower = levels(pose)
+    top, bottom = levels(rest)
+    opening = (bottom - top).clamp_min(1.)
+    closing = gate(((upper - top) / opening - .76) / .18)
+    descent = gate(((lower - bottom) / opening - .02) / .12)
+    # At contact both rims may already be beyond the rest lower edge,
+    # even when the net lower-lid translation is small.
+    past = gate((torch.minimum(upper, lower) - bottom) / (.05 * opening))
+    excess = 1. - (1. - closing * descent) * (1. - past)
+    return 1. - excess * gate((novelty - .55) / .35)
+
+
 def lid_controls(r, lens):
     lids = []
     for pair in r.eye_rim_tensors:
@@ -103,6 +127,11 @@ class LidField(nn.Module):
         j = self.split * self.width
         residual = torch.cat((code[0] @ self.response[:, :j], code[1] @ self.response[:, j:])).view(-1, self.width)
         u = torch.tanh(self.common + residual) * self.env
+        if hasattr(self, "support_domain"):
+            pose = V[self.vertices]
+            novelty, _ = self.support_domain.assess(pose)
+            trust = margin_trust(pose, self.rest, novelty)
+            u = u * torch.cat((trust[0].expand(self.split), trust[1].expand(len(k) - self.split)))[:, None]
         delta = u[:, :3] * self.scale
         displacement = (self.basis @ delta.unsqueeze(-1)).squeeze(-1)
         weight = torch.stack([0.59 * u[:, 3], 0.85 * u[:, 4], 0.66 * u[:, 5]], -1).exp() - 1.0

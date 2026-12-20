@@ -69,7 +69,7 @@ def blink_pose(actions, t):
     return np.asarray(np.clip(z, -3.5, 3.5), dtype="f")
 
 
-def arc(cap, shape, actions):
+def arc(cap, shape, actions, *, evidence=None):
     """Project measured macro eyelid travel away from brow motion."""
     seq = cap.sequence
     raw = shape.b.numpy()
@@ -91,14 +91,20 @@ def arc(cap, shape, actions):
     R = grant(brow, 6.0) + grant(markers, 2.0)
     bb = raw[:, markers, 1].mean(1)
     R += np.outer(bb, bb) * 21.0
-    half = release(seq, 5)
-    neutral = cap.e[training_rows(seq, 5, np.arange(9, 19)), :200].mean(0)
+    if evidence is not None:
+        neutral = evidence.mean("neutral")[:200]
+    else:
+        half = release(seq, 5)
+        neutral = cap.e[training_rows(seq, 5, np.arange(9, 19)), :200].mean(0)
 
     def residual(t, offsets, weights):
-        rows = half + np.asarray(offsets)
-        if seq.check[rows].any():
-            raise ValueError("Regression frame reached blink arc solve")
-        donor = np.average(cap.e[rows, :200], weights=weights, axis=0)
+        if evidence is not None:
+            donor = evidence.blink_at(t)
+        else:
+            rows = half + np.asarray(offsets)
+            if seq.check[rows].any():
+                raise ValueError("Regression frame reached blink arc solve")
+            donor = np.average(cap.e[rows, :200], weights=weights, axis=0)
         want = donor - blink_pose(actions, t) - 0.35 * (1.0 - t) * neutral
         return np.linalg.solve(M + R, M @ want).astype("f")
 
@@ -115,10 +121,23 @@ def arc(cap, shape, actions):
     return np.stack((z, p, q, z))
 
 
-def follow(cap, shape, actions):
+def follow(cap, shape, actions, *, evidence=None):
     """Joint tangential lid glide from upper-diagonal gaze and the fitted eyeballs."""
-    # The third take includes a diagonal gaze target before its last blink.
-    ids = training_rows(cap.sequence, 3, np.arange(217, 221))
+    if evidence is not None:
+        # Seek a measured upper diagonal. Keep the world-space eye geometry
+        # prior if the capture only reached cardinal gaze directions.
+        ids = np.concatenate([cap.sequence.training(k) for k in (5, 9)])
+        good = ~cap.sequence.observed["eye_closed"][ids].any(axis=1)
+        upward = ids[good & (cap.g[ids, 1] < -8)]
+        if not len(upward):
+            raise ValueError("Missing an open-eye upward gaze sample")
+        g = cap.g[upward]
+        target = g[np.argmin(g[:, 1] - .4 * abs(g[:, 0]))]
+        ids = upward[np.argsort(np.linalg.norm(g - target, axis=1))[:5]]
+        evidence.receipt["upward_glide_rows"] = ids.tolist()
+    else:
+        # The third legacy take includes a diagonal target before its last blink.
+        ids = training_rows(cap.sequence, 3, np.arange(217, 221))
     pt = cap.g[ids].mean(0)
     baseline = _gaze_follow_apply(actions["gaze_follow"], *pt)[:200]
     delta = cap.e[ids, :200].mean(0) - np.clip(baseline, -3.5, 3.5)
@@ -167,9 +186,10 @@ def resample(actions, observed):
     return values
 
 
-def contact(cap, shape, actions):
+def contact(cap, shape, actions, *, evidence=None):
     """Fit the first take's opening poses to the actuator while retaining remote motion."""
-    half = release(cap.sequence, 1)
+    if evidence is None:
+        half = release(cap.sequence, 1)
     donors = [
         (0, 0.0),
         (0, 0.18),
@@ -187,15 +207,18 @@ def contact(cap, shape, actions):
     for b, (offset, w) in zip(_CONTACT_AXIS, donors, strict=True):
         z = blink_pose(actions, b)
         if w > 0.0:
-            x = cap.e[half + offset, :200]
-            if offset == -1:
-                x = 0.72 * x + 0.28 * cap.e[half, :200]
+            if evidence is not None:
+                x = evidence.blink_at(b)
+            else:
+                x = cap.e[half + offset, :200]
+                if offset == -1:
+                    x = 0.72 * x + 0.28 * cap.e[half, :200]
             z = opening(shape, torch.as_tensor(z), torch.as_tensor(x, dtype=torch.float32), w).numpy()
         poses.append(z)
     return resample(actions, np.stack(poses))
 
 
-def eyelid_controls(ctx, cap, actions):
+def eyelid_controls(ctx, cap, actions, *, evidence=None):
     """Calibrate independent blink, squeeze and smile responses for the upper face."""
     if any(key in actions for key in ("blink_arc", "blink_follow", "blink_contact")):
         raise ValueError("Expected the base controls before lid calibration")
@@ -204,21 +227,22 @@ def eyelid_controls(ctx, cap, actions):
     previous = torch.get_num_threads()
     try:
         torch.set_num_threads(1)
-        return _fit_lids(Shape(load_geometry(ctx)), cap, actions)
+        return _fit_lids(Shape(load_geometry(ctx)), cap, actions, evidence=evidence)
     finally:
         torch.set_num_threads(previous)
 
 
-def _fit_lids(shape, cap, actions):
+def _fit_lids(shape, cap, actions, *, evidence=None):
     partial, sealed = squint(shape, actions)
+    options = {} if evidence is None else {"evidence": evidence}
     result = {
-        "blink_arc": arc(cap, shape, actions),
-        "blink_follow": follow(cap, shape, actions),
+        "blink_arc": arc(cap, shape, actions, **options),
+        "blink_follow": follow(cap, shape, actions, **options),
         "lash_finish": np.float32(0.66),
         "squint_partial": partial,
         "squint_contact": sealed,
     }
-    result["blink_contact"] = contact(cap, shape, {**actions, **result})
+    result["blink_contact"] = contact(cap, shape, {**actions, **result}, **options)
     result.update(expression_vectors(shape, actions, partial, sealed), cranial_guard=True)
     if not all(np.isfinite(v).all() for v in result.values()):
         raise ValueError("Nonfinite lid calibration")

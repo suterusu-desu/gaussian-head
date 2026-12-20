@@ -200,6 +200,15 @@ def _process(reader, dest, pool, *, macro=False):
     list(pool.map(work, batch))
 
 
+def check_full_head(frame):
+    """Reject clipped hair or skin on a pale studio plate, even on an unsampled frame."""
+    for edge in (frame[:4], frame[-4:], frame[:, :4].transpose(1, 0, 2), frame[:, -4:].transpose(1, 0, 2)):
+        gray = cv2.cvtColor(edge, cv2.COLOR_RGB2GRAY)
+        plate = cv2.dilate(cv2.medianBlur(gray, 5), np.ones((4, 51), "u1"))
+        if gray.min() < 147 or np.ptp(edge, axis=2).max() >= 26 or cv2.subtract(plate, gray).max() >= 26:
+            raise ValueError("Expected a clear full-head studio margin on every frame")
+
+
 def prepare(config, out, workers=4):
     config = Path(config).resolve()
     d = read_config(config)
@@ -210,6 +219,15 @@ def prepare(config, out, workers=4):
         raise ValueError("Expected two neutral passes, five performances and four held studies")
     cv2.setNumThreads(1)
     out.mkdir(exist_ok=True, parents=True)
+    full_head = d.get("full_head", False)
+    if full_head:
+        counts = [240, 240, *(b - a for a, b in rows), *([240] * 4)]
+        for j, (path, count) in enumerate(zip(movies, counts, strict=True)):
+            for i, frame in enumerate(decode_video(path, count, portrait=j >= 7)):
+                try:
+                    check_full_head(frame)
+                except ValueError as exc:
+                    raise ValueError(f"{path.name} frame {i}: {exc}") from exc
     info = []
     for path in movies:
         with path.open("rb") as f:
@@ -232,7 +250,7 @@ def prepare(config, out, workers=4):
                 decode_video(d["dynamic_raw"][k], b - a),
                 training[a:b],
                 pool,
-                macro=(k == 4),
+                macro=(k == 4 and not full_head),
             )
             training.flush()
             print("Take", k + 1, b - a, flush=True)
@@ -240,9 +258,11 @@ def prepare(config, out, workers=4):
         for j, path in enumerate(d["held_raw"], 1):
             raw = _held_images(path, ids, out / f"native{j}.npy")
             held = _allocate(out / f"matte{j}.npy", len(ids))
-            _process(raw, held, pool, macro=(j == 4))
+            _process(raw, held, pool, macro=(j == 4 and not full_head))
             held.flush()
             print("Held", j, len(ids), flush=True)
+    if full_head:
+        (out / "full_head.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

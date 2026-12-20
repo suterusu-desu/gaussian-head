@@ -76,10 +76,11 @@ def grow_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, ou
     if net.fmt.get("refined"):
         raise ValueError("The coverage scan must start from a base response")
     samples = TrainingSamples(cap.sequence, cap.driver)
-    visibility = scan_motion_coverage(net, samples, root, skip=skip)
+    directional = (cap.sequence.paths.training_frames.parent / "full_head.json").is_file()
+    visibility = scan_motion_coverage(net, samples, root, skip=skip, directional=directional)
     mapping = grow_motion_aware_density(net, visibility, root)
     dest = root / "rest.pt"
-    report = dict(skip=skip, parent_sha256=file_sha256(parent),
+    report = dict(skip=skip, directional=directional, parent_sha256=file_sha256(parent),
                   input_rest_sha256=file_sha256(net.A.rest_path), dense_sha256=file_sha256(dest),
                   origin_sha256=file_sha256(root / "origin.pt"), gaussians=len(mapping))
     (root / "fit.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -88,7 +89,7 @@ def grow_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, ou
 
 def refine_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, out: str | Path,
                  *, dense_dir: str | Path | None = None, steps: int = 7200,
-                 seed: int = 4912, rate: float = 1.0) -> Path:
+                 seed: int = 4912, rate: float = 1.0, supplement_root: str | Path | None = None) -> Path:
     """Load the source checkpoint against its own rest field, then transfer to a distinct dense field."""
     output = _empty(out)
     origin = None
@@ -104,4 +105,5 @@ def refine_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, 
             if record[key + "_sha256"] != file_sha256(path):
                 raise ValueError(f"Density transfer source mismatch: {key}")
     return train_refined(ctx, cap.sequence, cap.driver, parent, output,
-                         dense_origin_pt=origin, dense_context=dense_ctx, steps=steps, seed=seed, rate=rate)
+                         dense_origin_pt=origin, dense_context=dense_ctx, steps=steps, seed=seed, rate=rate,
+                         supplement_root=supplement_root)

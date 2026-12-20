@@ -96,14 +96,25 @@ class DatasetBank:
         self.neutral_ids=split.neutral_train()
         self.dyn_check=split.dyn_check()
         self.dyn_ids=np.flatnonzero(~self.dyn_check)
-        self.macro_ids=self.dyn_ids[self.dyn_ids>=912]
-        self.key_ids=self.dyn_ids[(self.dyn_ids>=912)|((self.dyn_ids>=192)&(self.dyn_ids<432)&(self.dyn_ids%2==0))]
         with np.load(data/'scene.npz') as scene:
             W,K=scene['W'],scene['K']
         if K.ndim==2:
             K=np.tile(K,(len(W),1,1))
         self.main = np.load(data / 'training.npy', 'r')  # (1152 + 361, 720, 720, 3)
         self.xy_dyn = np.load(data / 'features.npz')['xy']
+        self.full_head = (data / 'full_head.json').is_file()
+        if self.full_head:
+            from .performance import performance
+
+            selected = performance(self.xy_dyn, split)
+            self.macro_ids = selected["oral"]
+            self.key_ids = selected["eyes"]
+            self.anchors = np.r_[selected["grin"], selected["vowel"]]
+            self.mouth_frames = set(self.macro_ids)
+            self.eye_frames = set(self.key_ids)
+        else:
+            self.macro_ids=self.dyn_ids[self.dyn_ids>=912]
+            self.key_ids=self.dyn_ids[(self.dyn_ids>=912)|((self.dyn_ids>=192)&(self.dyn_ids<432)&(self.dyn_ids%2==0))]
         al = np.load(data / 'aligned.npz')
         self.W_neu = torch.as_tensor(W, dtype=torch.float32, device=self.dev)
         self.K_neu = torch.as_tensor(K, dtype=torch.float32, device=self.dev)
@@ -247,6 +258,8 @@ class DatasetBank:
         if k == 0:
             img = torch.as_tensor(self.main[idx].copy(), dtype=torch.float32, device=self.dev) / 255.0
             mode = 'mouth' if (idx >= 912 and idx % 2 == 0) else 'face'
+            if self.full_head:
+                mode = 'mouth' if idx in self.mouth_frames else 'eye' if idx in self.eye_frames else 'face'
             roi = make_roi_box(self.xy_dyn[idx], mode)
             return self.e_dyn[idx], self.g_dyn[idx], self.W_dyn[idx], self.K_dyn[idx], img, roi
         st = self.stereo[k]
@@ -320,7 +333,8 @@ def align_poses(model,bank,steps,*,polish):
         batch=[(k,int(rng.choice(bank.stereo[k]['valid']))) for k in (1,2,3,4)]
         if step%2==0:
             # Favor held grin and open vowels and their moving counterparts.
-            batch.extend((0,int(j)) for j in (912+189, rng.choice(bank.macro_ids),rng.choice(bank.key_ids),rng.choice(bank.dyn_ids)))
+            anchor = rng.choice(bank.anchors) if bank.full_head else 912 + 189
+            batch.extend((0,int(j)) for j in (anchor, rng.choice(bank.macro_ids),rng.choice(bank.key_ids),rng.choice(bank.dyn_ids)))
         total=0.
         for k,idx in batch:
             e,g,W,K,tgt,roi=bank.get_sample(k,idx)
@@ -475,7 +489,7 @@ def train_expression(model,bank,total_steps):
             (5, int(rng.choice(bank.neutral_ids))),
             (k_st, int(rng.choice(bank.stereo[k_st]['valid']))),
             (0, int(rng.choice(bank.dyn_ids))),
-            (0, int(rng.choice(bank.macro_ids))),  # extra macro dynamic emphasis (Take 5 Grin/AA/etc.)
+            (0, int(rng.choice(bank.macro_ids))),  # extra dynamic articulation emphasis
         ]
         sp, sr = 0.0, 0.0
         for k, idx in batch:

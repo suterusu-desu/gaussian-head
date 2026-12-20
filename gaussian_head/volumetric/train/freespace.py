@@ -313,6 +313,7 @@ def separate_hair_ears_and_resample_skin(
     seed: int = 1001,
     *,
     neck_weights: np.ndarray | None = None,
+    skin_observations: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """Preserve free volumetric hair wisps and ears while fitting & resampling smooth skin surfels."""
     rng = np.random.default_rng(seed)
@@ -379,7 +380,13 @@ def separate_hair_ears_and_resample_skin(
             num, den = A_sp @ num, A_sp @ den
         disp = num / (den + 0.052)
     disp = disp.clip(-3.6, 4.0) * smooth((de - 2.0) / 7.0) * smooth((dl - 2.0) / 7.0) * ext
-    v = fp(v + n * disp[:, None])
+    if skin_observations is not None:
+        from ...raw.surface_transfer import supported_displacement
+
+        shift = supported_displacement(v, F_idx, vertex_groups, n, disp, skin_observations)
+    else:
+        shift = n * disp[:, None]
+    v = fp(v + shift)
 
     n, area = normals(v)
     center = v[F_idx].mean(1)

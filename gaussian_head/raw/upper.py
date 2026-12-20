@@ -23,7 +23,7 @@ def _rows(seq, take, start, stop):
     return sample
 
 
-def measured_follow(seq, e, g):
+def measured_follow(seq, e, g, *, full_head=False):
     """Fit the six gaze-follow endpoints in their actual control coordinates.
 
     The fifth performance contains the lateral targets. The last calibration
@@ -38,7 +38,10 @@ def measured_follow(seq, e, g):
             raise ValueError("Excluded views reached gaze calibration")
         open_eyes = ~seq.observed["eye_closed"][ids].any(axis=1)
         if k == 5:
-            open_eyes &= np.abs(g[ids, 0]) > 20
+            extreme = np.abs(g[ids, 0]) > 20
+            if full_head:
+                extreme |= np.abs(g[ids, 1]) > 10
+            open_eyes &= extreme
         rows.extend(ids[open_eyes])
     rows = np.asarray(rows, dtype=int)
     angle = np.asarray(g[rows], dtype=float)
@@ -70,7 +73,7 @@ def measured_follow(seq, e, g):
     return result
 
 
-def witnesses(cap):
+def witnesses(cap, *, evidence=None):
     """Use take-relative offsets so losing one stereo view cannot shift a later study."""
     seq = cap.sequence
 
@@ -80,20 +83,26 @@ def witnesses(cap):
         w = 1 / (0.75 + np.linalg.norm(e - np.median(e, axis=0), axis=1))
         return np.average(np.column_stack((e, cap.g[ids])), axis=0, weights=w)
 
-    canthus = np.stack(
-        (
-            donor(1, 96, 113),
-            donor(7, 0, 1000),
-            donor(2, 79, 84),
-            donor(2, 66, 74),
-            donor(3, 177, 189),
-            0.76 * donor(2, 178, 185) + 0.24 * donor(4, 190, 195),
-            donor(4, 95, 110),
-            donor(3, 108, 125),
+    if evidence is not None:
+        names = ("closed", "teeth", "laugh", "squint", "squeeze", "smile_l", "smile_r")
+        closed, teeth, laugh, squint, squeeze, left, right = (
+            evidence.mean(name, gaze=True) for name in names)
+        canthus = np.stack((closed, donor(7, 0, 1000), teeth, laugh, squint, squeeze, left, right))
+    else:
+        canthus = np.stack(
+            (
+                donor(1, 96, 113),
+                donor(7, 0, 1000),
+                donor(2, 79, 84),
+                donor(2, 66, 74),
+                donor(3, 177, 189),
+                0.76 * donor(2, 178, 185) + 0.24 * donor(4, 190, 195),
+                donor(4, 95, 110),
+                donor(3, 108, 125),
+            )
         )
-    )
-    if getattr(seq, "fits", None) and seq.fits[4].get("measured_holds", False):
-        gaze = measured_follow(seq, cap.e, cap.g)
+    if evidence is not None or (getattr(seq, "fits", None) and seq.fits[4].get("measured_holds", False)):
+        gaze = measured_follow(seq, cap.e, cap.g, full_head=evidence is not None)
     else:
         gaze = []
         for k, start, stop in [(9, 10, 20), (9, 23, 29), (5, 90, 99), (5, 116, 128), (9, 29, 33), (9, 34, 42)]:
@@ -143,12 +152,28 @@ def _track(a, b, u, guess):
     return v, valid
 
 
-def quiet_brow(cap):
+def quiet_brow(cap, *, evidence=None):
     """Estimate the brow change in mm over a quiet blink, relative to hair motion."""
+    if evidence is not None:
+        for reference, closed in evidence.quiet_pairs():
+            try:
+                result = _track_quiet(evidence, reference, closed)
+            except ValueError:
+                continue
+            evidence.record("quiet_open", reference)
+            evidence.record("quiet_closed", closed)
+            return result
+        raise ValueError("No still blink passed the reversible brow motion check")
+    else:
+        seq = cap.sequence
+        reference = _rows(seq, 1, 17, 21)
+        closed = _rows(seq, 1, 34, 54)
+        closed = closed[seq.observed["eye_closed"][closed].all(1)]
+    return _track_quiet(cap, reference, closed)
+
+
+def _track_quiet(cap, reference, closed):
     seq = cap.sequence
-    reference = _rows(seq, 1, 17, 21)
-    closed = _rows(seq, 1, 34, 54)
-    closed = closed[seq.observed["eye_closed"][closed].all(1)]
     if len(closed) < 3:
         raise ValueError("Need a sustained, still closure to calibrate the brow")
     base = reference[len(reference) // 2]
@@ -196,13 +221,16 @@ def quiet_brow(cap):
                 shifts.append(mm[:10] - np.nanmedian(mm[10:], axis=0))
     if not shifts:
         raise ValueError("No reversible hair tracks across quiet blink")
-    val = np.nanmedian(np.stack(shifts), axis=0)
+    tracked = np.stack(shifts)
+    if not np.isfinite(tracked).any(0).all():
+        raise ValueError("Unobserved quiet brow segment")
+    val = np.nanmedian(tracked, axis=0)
     if not np.isfinite(val).all() or np.abs(val).max() > 1.5:
         raise ValueError(f"Quiet blink cannot be isolated from brow or head movement: {val!r}")
     return np.column_stack([X.reshape(15, 72, 3)[:10, :, 0].mean(1), val]).astype("f")
 
 
-def elevated(cap, actions, net):
+def elevated(cap, actions, net, *, evidence=None):
     """Project eyebrow lift off eyelid contact geometry and the learned socket response."""
     r = net.A.r
     G = r.G
@@ -211,7 +239,10 @@ def elevated(cap, actions, net):
     raw = r.B_exp[:200].detach().cpu().numpy().reshape(200, -1, 3)
     b = raw[:, lm[brow[lm]], 1].mean(1).astype("d")
     rim = np.concatenate([a for pair in r.eye_rims for a in pair])
-    src = cap.e[_rows(cap.sequence, 2, 38, 46), :200].mean(0).astype("d")
+    if evidence is not None:
+        src = (evidence.mean("lift") - evidence.mean("neutral"))[:200].astype("d")
+    else:
+        src = cap.e[_rows(cap.sequence, 2, 38, 46), :200].mean(0).astype("d")
     if abs(src @ b) < 0.1:
         raise ValueError("Missing brow elevation in the lift window")
     ref = -src * 3.2 / (src @ b)

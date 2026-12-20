@@ -83,6 +83,7 @@ def fit_subject(
     dental_targets=(),
     iris_spacing=0.,
     normalize_head_frame=False,
+    surface_guide=None,
 ) -> Path:
     """Write a neutral subject, landmarks, surface support and quantitative registration report.
 
@@ -142,6 +143,11 @@ def fit_subject(
     shell, amount, lift = register_surface(neutral, model["triangles"], groups, indices, cloud,
                                            W, K, frames, views)
     actor, support = recover_identity(model, groups, shell, amount, cloud, dental_targets=dental_targets)
+    if surface_guide is not None:
+        from .surface_transfer import transfer_surface
+
+        actor, transfer_report = transfer_surface(actor, model, groups, surface_guide, cloud)
+        shell[groups["skin_exterior"]] = actor["v"][groups["skin_exterior"]]
     if iris_spacing:
         from .geometry_eyes import calibrate_spacing
 
@@ -177,6 +183,8 @@ def fit_subject(
     )
     if iris_spacing:
         report["iris_spacing"] = eye_stats
+    if surface_guide is not None:
+        report["surface_guide"] = transfer_report
     if normalize_head_frame:
         report["head_frame"] = frame.describe()
         print("Anatomical frame", report["head_frame"], flush=True)
@@ -208,6 +216,7 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seed-steps", type=int, default=240)
+    parser.add_argument("--surface-guide", type=Path, help="Registered neutral GNM surface (NPZ)")
     parser.add_argument("--normalize-head-frame", action="store_true",
                         help="Write aligned scene.npz beside subject.npz, retaining the original cameras")
     parser.add_argument("--iris-spacing", type=float, default=0.,
@@ -218,4 +227,5 @@ if __name__ == "__main__":
     print(fit_subject(args.gnm_model, args.sparse68, args.scene, args.observations, args.out,
                       frames=args.frames, mesh_model=args.mesh_model, workers=args.workers,
                       device=args.device, steps=args.steps, seed_steps=args.seed_steps,
-                      iris_spacing=args.iris_spacing, normalize_head_frame=args.normalize_head_frame))
+                      iris_spacing=args.iris_spacing, normalize_head_frame=args.normalize_head_frame,
+                      surface_guide=args.surface_guide))

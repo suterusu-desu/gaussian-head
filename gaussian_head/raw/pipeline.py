@@ -1,7 +1,7 @@
 """Reconstruct one head in an isolated working directory.
 
-A raw manifest contains video and generic dependency paths only. The public
-entry point never accepts a scene, subject, expression bank, or parent actor.
+Raw video and generic dependencies suffice. Optional inputs are a registered
+neutral geometry guide and additional raw performances. No saved actor is loaded.
 """
 
 from __future__ import annotations
@@ -18,7 +18,8 @@ from .precision import check_glr_file
 
 PRIOR = ("gnm_model", "landmarks", "mesh_tflite", "vertex_groups_dir")
 VIDEO = ("horizontal", "vertical", "dynamic_raw", "held_raw")
-OPTIONAL = ("gsplat_cuda_dir", "asset_root", "measure_gaze_holds", "normalize_head_frame")
+OPTIONAL = ("gsplat_cuda_dir", "asset_root", "measure_gaze_holds", "normalize_head_frame",
+            "full_head", "surface_guide", "supplement")
 RAW = "gaussian_head.raw."
 TRAIN = "gaussian_head.volumetric.train"
 APPEARANCE_PASSES = ("articulate", "dental", "lens", "light", "surface", "strain", "jaw", "cervical")
@@ -49,11 +50,14 @@ def input_files(config):
     out = {k: resolve(values[k], k.endswith("_dir")) for k in (*PRIOR, *VIDEO[:2])}
     if values.get("gsplat_cuda_dir"):
         out["gsplat_cuda_dir"] = resolve(values["gsplat_cuda_dir"], True)
-    for option in ("measure_gaze_holds", "normalize_head_frame"):
+    for option in ("full_head", "measure_gaze_holds", "normalize_head_frame"):
         if option in values:
             if type(values[option]) is not bool:
                 raise ValueError(f"{option} must be true or false")
             out[option] = values[option]
+    for key in ("surface_guide", "supplement"):
+        if key in values:
+            out[key] = resolve(values[key])
     for k, n in (("dynamic_raw", 5), ("held_raw", 4)):
         if not isinstance(values[k], list) or len(values[k]) != n:
             raise ValueError(f"Expected {n} {k} clips")
@@ -73,6 +77,7 @@ def provenance(data):
         data["mesh_tflite"],
         data["landmarks"],
     ]
+    files += [data[key] for key in ("surface_guide", "supplement") if key in data]
     files += [str(p) for p in sorted(Path(data["vertex_groups_dir"]).glob("*.npz"))]
 
     def sha(p):
@@ -114,6 +119,7 @@ def steps(d):
     base = ["actor.json", scene, orbit]
     tr = ["actor.json", "registered.json"]
     reg = ["capture", "--driver", "poses/tracks.npz"]
+    extra = ["--supplement-root", "."] if "supplement" in d else []
     return {
         "prepare": [RAW + "prepare", "raw.json", "--out", "capture", "--workers", "5"],
         "cameras": [RAW + "orbits", d["horizontal"], d["vertical"], "--out", "cameras"],
@@ -125,6 +131,7 @@ def steps(d):
             d["landmarks"],
             "cameras/scene.npz" if normalize else scene,
             *(["--normalize-head-frame"] if normalize else []),
+            *(["--surface-guide", d["surface_guide"]] if "surface_guide" in d else []),
             "--frames",
             orbit,
             "--mesh-model",
@@ -133,7 +140,8 @@ def steps(d):
             "capture",
         ],
         "solve": [RAW + "tracking", "raw.json", "--out", "capture", "--only", "solve", "--workers", "6"],
-        "landmarks": [RAW + "observations", "capture", "--workers", "1", "--threads", "8"],
+        "landmarks": [RAW + "observations", "capture", "--workers", "2" if d.get("full_head") else "1",
+                      "--threads", "4" if d.get("full_head") else "8"],
         "timing": [RAW + "measure", "capture", "--only", "timing", "--workers", "5"],
         "observations": [
             RAW + "measure",
@@ -146,7 +154,9 @@ def steps(d):
             groups,
         ],
         "cloud": [RAW + "field", "cloud", *base, "--matte", "capture/training.npy", "--out", "field"],
-        "attach": [RAW + "field", "attach", *base, "--out", "field", "--captures", "capture"],
+        "attach": [RAW + "field", "attach", *base, "--out", "field", "--captures", "capture",
+                   *(["--guided-surface"] if "surface_guide" in d else [])],
+        **({"supplement": [RAW + "supplement", ".", d["supplement"]]} if extra else {}),
         "prediction": [RAW + "prediction", "capture", "field/field.npz", "--vertex-groups-dir", groups],
         "contact": [RAW + "closure", "actor.json", "capture"],
         "parent": [
@@ -178,7 +188,7 @@ def steps(d):
             "poses",
         ],
         "registered": [RAW + "registration", *reg, "--output", "registered.json"],
-        "response": [TRAIN, "response", *tr, "--rest-tag", "mobile", "--out", "response"],
+        "response": [TRAIN, "response", *tr, "--rest-tag", "mobile", "--out", "response", *extra],
         "density": [TRAIN, "density", *tr, "--parent", "response/response.pt", "--out", "dense"],
         "refine": [
             TRAIN,
@@ -190,6 +200,7 @@ def steps(d):
             "dense",
             "--out",
             "refined",
+            *extra,
         ],
         "torso": [RAW + "torso", *tr, "--out", "torso.npy"],
         "capture": [RAW + "registration", *reg, "--torso", "torso.npy", "--output", "capture.json"],
@@ -209,7 +220,12 @@ def steps(d):
             name: [RAW + "finish", name, "ready/actor.json", "capture.json", "--out", "combined"]
             for name in ("oral", "wet", "likeness", "combine")
         },
-        "refine_eyes": [RAW + "eye_motion", "combined/actor.json", "capture.json", "--out", "final"],
+        "refine_eyes": [
+            RAW + "eye_motion", "combined/actor.json", "capture.json", "--out",
+            "fitted-eyes" if d.get("full_head") else "final",
+        ],
+        **({"actuation": [RAW + "actuation", "fitted-eyes/actor.json", "--out", "final"]}
+           if d.get("full_head") else {}),
         "playback": [RAW + "playback", "final/actor.json", "capture.json", "--out", "playback"],
     }
 
@@ -254,8 +270,14 @@ def run(config, root, *, gnm_python=None, start=None, through=None, parent_pass=
             raise ValueError("Raw manifest changed since the original reconstruction")
         if first > names.index("landmarks"):
             check_glr_file(root / "capture/glr729_landmarks.npz")
+        if "supplement" in d and first > names.index("response"):
+            from .supplement import validate
+
+            validate(root, d["supplement"])
     for name in names[first:end]:
         args = plan[name]
+        if name == "supplement" and gnm_python:
+            args = [*args, "--gnm-python", str(Path(gnm_python).resolve())]
         predict = name in ("landmarks", "prediction")
         engine = Path(gnm_python).resolve() if predict and gnm_python else sys.executable
         cmd = [str(engine), "-B", "-u", "-m", *args]
@@ -263,7 +285,8 @@ def run(config, root, *, gnm_python=None, start=None, through=None, parent_pass=
         if predict:
             env.update(JAX_PLATFORMS="cpu", OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1")
         else:
-            env.update(OMP_NUM_THREADS="4", OPENBLAS_NUM_THREADS="1" if name == "controls" else "4")
+            serial = name in ("controls", "supplement", "actuation")
+            env.update(OMP_NUM_THREADS="4", OPENBLAS_NUM_THREADS="1" if serial else "4")
         print("begin", name, flush=True)
         started = time.time()
         process = subprocess.run(cmd, cwd=root, env=env, check=False)

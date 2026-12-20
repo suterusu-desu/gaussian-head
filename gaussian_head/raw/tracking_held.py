@@ -38,7 +38,7 @@ def T(a):
     return torch.as_tensor(a, dtype=torch.float32, device="cpu")
 
 
-def _static(k, a, obs, subject, controls, seed):
+def _static(k, a, obs, subject, controls, seed, *, full_head=False):
     import cv2
 
     if not np.array_equal(a["f"], obs["f"]):
@@ -92,9 +92,17 @@ def _static(k, a, obs, subject, controls, seed):
     initial = err(gauge)
     err0 = np.linalg.norm(initial[:, [27, 28, 29, 30, 33, 39, 42, 48, 54, 62, 66]], axis=2)
     active = registered.copy()
-    if k == 2:
+    if full_head:
+        from .performance import signatures
+
+        gap, width, lids, _ = signatures(a["xy"]).T
+        if k == 2:
+            active &= (width > .55) & (gap > .045) & (lids > .07)
+        if k == 3:
+            active &= gap > .18
+    elif k == 2:
         active &= ~((f >= 159) & (f <= 177)) & (f <= 210) & (f >= 9)
-    if k == 3:
+    elif k == 3:
         active &= f <= 189
     active &= (np.median(err0, axis=1) < np.median(err0[registered]) * 2.0 + 3) & (quality[:, 2] < 0.66)
     if active.sum() <= 20:
@@ -232,13 +240,23 @@ def _macro(a, subject, anchor, others, blink, wide, held):
 
 def register(data, subject, out, result, xy):
     rows = segments(data)
-    seeds, wide = poses(rows, result["e"])
+    full_head = data.get("full_head", False)
+    if full_head:
+        from ..volumetric.train.data import SplitSpec
+        from .performance import performance
+
+        samples = performance(xy, SplitSpec())
+        seeds = [np.median(result["e"][samples[key]], axis=0) for key in ("blink", "grin", "vowel")]
+        seeds[0][200:] = 0
+        wide = np.median(result["e"][samples["wide"], :200], axis=0)
+    else:
+        seeds, wide = poses(rows, result["e"])
     for k in range(1, 5):
         with np.load(out / f"tracked{k}.npz", allow_pickle=False) as f:
             a = dict(f)
         if k < 4:
             with np.load(out / f"cameras{k}.npz", allow_pickle=False) as f:
-                solution = _static(k, a, dict(f), subject, result["e"], seeds[k - 1])
+                solution = _static(k, a, dict(f), subject, result["e"], seeds[k - 1], full_head=full_head)
         else:
             i = rows[-1][0]
             measured = data.get("measure_gaze_holds", False)

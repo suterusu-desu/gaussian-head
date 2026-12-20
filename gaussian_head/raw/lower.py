@@ -161,10 +161,21 @@ def _open_wet_line(net, grid):
     grid[-2:, :, :150] += profile[:, :, None] * (direction / gain)
 
 
-def _companion(net, cap):
+def _companion(net, cap, *, evidence=None):
     """Measured arch depth per millimetre across four takes plus coordinated tongue retreat."""
-    pairs = [((2, 77), (2, 79)), ((4, 90), (4, 94)), ((5, 182), (5, 184)), ((8, 37), (7, 32))]
-    poses = np.stack([bank(cap, *p) for pair in pairs for p in pair])
+    if evidence is not None:
+        # Measure the same jaw-depth axis independently across jaw, rounded,
+        # smiling and held poses. Unchanged arch height receives zero weight.
+        mean = evidence.mean
+
+        def held(k):
+            return cap.e[cap.sequence.training(k)].mean(0)
+
+        poses = np.stack([mean("jaw_full"), mean("jaw_mid"), mean("deep"), mean("hold"),
+                          mean("laugh"), mean("teeth"), held(8), held(7)])
+    else:
+        pairs = [((2, 77), (2, 79)), ((4, 90), (4, 94)), ((5, 182), (5, 184)), ((8, 37), (7, 32))]
+        poses = np.stack([bank(cap, *p) for pair in pairs for p in pair])
     height = measure(net, body(net, torch.from_numpy(poses)))[:, 0].numpy()
     span = height[::2] - height[1::2]
     weights = np.array([.34, .19, .26, .21]) * (np.abs(span) > .25)
@@ -276,7 +287,7 @@ def balance_opening(net, c, crown, steps=60):
 
 
 @torch.no_grad()
-def lower_controls(ctx, cap, actions, *, net=None, jaw_steps=82, bridge_steps=75, lateral_steps=5):
+def lower_controls(ctx, cap, actions, *, evidence=None, net=None, jaw_steps=82, bridge_steps=75, lateral_steps=5):
     """Fit the nine lower-control arrays. Pass a restored CPU Dental model to reuse its weights."""
     from .lower_purse import purse
     from .lower_side import lateral
@@ -289,13 +300,13 @@ def lower_controls(ctx, cap, actions, *, net=None, jaw_steps=82, bridge_steps=75
     if min(jaw_steps, bridge_steps, lateral_steps) < 1:
         raise ValueError("All lower-face calibration passes must be enabled")
     c = _controller(actions)
-    pressure = bank(cap, 1, 154, 169)[200:382].copy()
+    pressure = (evidence.mean("hold") if evidence is not None else bank(cap, 1, 154, 169))[200:382].copy()
     crown = Crown(net)
     fields = _jaw_surface(net, c, crown, jaw_steps)
     c.d.update(fields)
-    fields.update(purse(net, c, cap, crown, bridge_steps))
+    fields.update(purse(net, c, cap, crown, bridge_steps, evidence=evidence))
     _open_wet_line(net, fields["jaw_surface"])
-    fields.update(lip_pressure=pressure, jaw_companion=_companion(net, cap))
+    fields.update(lip_pressure=pressure, jaw_companion=_companion(net, cap, evidence=evidence))
     c.d.update(fields, signed_effort=True)
     fields["lateral_axes"] = lateral(net, c, cap, crown, lateral_steps)
     fields["jaw_companion"] = balance_opening(net, c, crown)

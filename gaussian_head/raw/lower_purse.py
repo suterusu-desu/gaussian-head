@@ -208,11 +208,16 @@ def _condition(net, cap, knots, curves, donors):
         curves[i, 0, :150] = (initial + solve(loss, (150,), 32, tol=1e-6) @ transform).numpy()
 
 
-def purse(net, c, cap, crown, steps):
-    windows = {"hold": (1, 154, 169), "shallow": (1, 140, 143), "start": (1, 171), "end": (1, 172),
-                   "front": (1, 171, 172), "out": (1, 172, 173), "aa": (2, 34, 38), "deep": (4, 41, 44),
-                   "wide": (4, 51, 53), "mid": (4, 55), "onset": (4, 57)}
-    donors = {k: bank(cap, *interval)[200:382] for k, interval in windows.items()}
+def purse(net, c, cap, crown, steps, *, evidence=None):
+    if evidence is not None:
+        names = ("hold", "shallow", "start", "end", "front", "out", "aa", "deep", "wide", "mid", "onset")
+        keys = {"aa": "jaw_full", "wide": "wide_lips"}
+        donors = {k: evidence.mean(keys.get(k, k))[200:382] for k in names}
+    else:
+        windows = {"hold": (1, 154, 169), "shallow": (1, 140, 143), "start": (1, 171), "end": (1, 172),
+                       "front": (1, 171, 172), "out": (1, 172, 173), "aa": (2, 34, 38), "deep": (4, 41, 44),
+                       "wide": (4, 51, 53), "mid": (4, 55), "onset": (4, 57)}
+        donors = {k: bank(cap, *interval)[200:382] for k, interval in windows.items()}
     knots = np.linspace(0., 1., 5)
     curves = _initial(net, c, donors, knots)
     _clearance(net, c, crown, knots, curves, steps)

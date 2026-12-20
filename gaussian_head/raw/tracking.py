@@ -149,7 +149,7 @@ def detect(data, out, workers=4):
     rows = segments(data)
     source = data["dynamic_raw"]
     held = data["held_raw"]
-    boxes = data.get("boxes", BOXES)
+    boxes = data.get("boxes", (None,) * len(rows) if data.get("full_head") else BOXES)
     if len(held) != 4 or len(boxes) != 5 or (isinstance(source, list) and len(source) != 5):
         raise ValueError("Expected five dynamic takes and four held clips")
     with ThreadPoolExecutor(max_workers=workers) as pool:

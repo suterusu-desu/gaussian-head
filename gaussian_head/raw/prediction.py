@@ -19,7 +19,7 @@ def keyframes(xy):
     return np.unique(np.r_[np.arange(0, len(xy), 8), fast, len(xy) - 1])
 
 
-def calibrated_predictor():
+def calibrated_predictor(*, workers=None):
     from ..fit import _prediction_options
     from gnm import gnm_specs
     from gnm.shape import gnm_numpy
@@ -27,12 +27,16 @@ def calibrated_predictor():
     from gnm.prediction.predictors import gmr
     from gnm.prediction.predictors.core import camera, rectangle
 
+    options = _prediction_options("cpu")
+    if workers is not None:
+        from gnm.prediction.predictors.backends.tflite import TFLiteOptions
+        options = dict(backend_options=TFLiteOptions(accelerator="cpu", num_threads=workers))
     model = gmr.GMRModel.from_remote(
         version=gnm_specs.GNMMajorVersion.V4,
         variant=gnm_numpy.GNMVariant.HEAD,
         preset=catalog.GMRModelPreset.VIT_LARGE,
         signature="inference_with_camera_to_image",
-        **_prediction_options("cpu"),
+        **options,
     )
 
     def infer(image, xy, K):

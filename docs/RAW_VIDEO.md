@@ -1,5 +1,7 @@
 # Reconstruct a volumetric head from video
 
+For new captures, see the [full-head variant](FULL_HEAD.md) with measured expression cues, optional neutral geometry and additional registered studies. The timing examples below describe the original protocol.
+
 The raw command builds a new actor for one specific acquisition protocol.
 It uses eleven videos plus generic vision and anatomy models. Supply all
 eleven clips of the same person, in order, with the same timing, framing
@@ -131,6 +133,7 @@ The build writes source hashes in `inputs.json`, local paths in
 | prepare, cameras, detect, stereo, subject, solve | Decoded RGB, fractional mattes, joint orbit bundle, identity, expression cameras and held-view indices |
 | landmarks, timing, observations | GLR v4 landmarks with uncertainty, forward motion, eyelid and lip contours, reflected highlights |
 | cloud, attach | Free-space SH3 cloud, resampled moving regions, anisotropic hair and neck attachment |
+| supplement (optional) | Register the additional native exposures against this subject and field, with separate training and evaluation rows |
 | prediction, contact | Camera-conditioned GMR at regular and high-speed keyframes, multiview and temporal fits, OpenXR mapping and contact at measured lid margins |
 | parent, tables, rest | Articulated parent initialized by these tracks, camera and pose tables, canonical rest field |
 | motion, register, registered | Matched full-resolution renders, render-to-image flow and corrected tracks |
@@ -138,7 +141,8 @@ The build writes source hashes in `inputs.json`, local paths in
 | torso, capture, appearance, controls | Tracked shoulder poses, articulated mouth and optics, skin, neck and actor-specific controls |
 | oral, wet, likeness | Measured enamel and tongue, eyelid contact sheets, iris and corneal illumination, view-dependent hair, skin and neck response |
 | combine | Hash-checked calibration archives and strict reload of `combined/actor.json` |
-| refine_eyes | Joint temporal fit of the native lid, lens and illumination parameters, producing `final/actor.json` |
+| refine_eyes | Joint temporal fit of the native lid, lens and illumination parameters. Writes `fitted-eyes/actor.json` for full-head runs and `final/actor.json` for the original protocol. |
+| actuation (full-head only) | Fit the live control bank on CPU against the trained response. Writes `final/actor.json` and `final/controls.json`. |
 | playback | Camera-matched render and optical-flow check for measured eyelid speed, yielding `playback/playback.json` |
 
 The upper end of the jaw control is calibrated on the articulated head.

@@ -48,6 +48,7 @@ from .canonical_stage import transfer_response_weights
 from .data import CaptureSequence, FineTrainingSamples, TrainingSamples
 from .losses import at_rate, bbox, nn_clip, percept, radius_loss, robust
 from .portrait import Portraits
+from .supplemental import AdditionalViews
 
 
 def train_response(
@@ -64,6 +65,7 @@ def train_response(
     temporal: float = 0.36,
     seed: int = 2607,
     device: str = "cuda",
+    supplement_root: str | Path | None = None,
 ) -> Path:
     """Stage 6A: Base 4-part volumetric Response training with temporal flow and projected contact loss."""
     torch.manual_seed(seed)
@@ -79,6 +81,7 @@ def train_response(
         net = Response(A, compact=compact)
 
     D = TrainingSamples(seq, driver, dev=dev)
+    additional = AdditionalViews(supplement_root, seq, ctx, seed)
     groups = [dict(params=params, lr=lr, start=lr) for params, lr in net.groups()]
     adam = torch.optim.Adam(groups, eps=1.0e-9, fused=(dev.type == "cuda"))
 
@@ -100,6 +103,7 @@ def train_response(
                 loss = loss + temporal * D.timing(i, prior, mismatch)
             prior = mismatch.detach()
             (loss + reg).backward()
+            additional.accumulate(net, n + 1)
             norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 0.28, foreach=True, error_if_nonfinite=True)
             adam.step()
             n += 1
@@ -113,6 +117,7 @@ def train_response(
     report = dict(source=net.A.source, gaussians=len(net.A.x), init=init_ckpt is not None, rate=rate,
                   steps=n, seed=seed, temporal=temporal, compact=compact, unique_indices=len(set(fitted)),
                   fitted_indices=fitted)
+    additional.report(report)
     (out / "fit.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     return out / "response.pt"
 
@@ -131,6 +136,7 @@ def train_refined(
     rate: float = 1.0,
     seed: int = 4912,
     device: str = "cuda",
+    supplement_root: str | Path | None = None,
 ) -> Path:
     """Stage 6B: Densified Refined training with rigid dental arches, rim-gap, and velocity continuity."""
     torch.manual_seed(seed)
@@ -158,6 +164,7 @@ def train_refined(
 
     D = FineTrainingSamples(seq, driver, dev=dev)
     portraits = Portraits(seq, dev)
+    additional = AdditionalViews(supplement_root, seq, ctx, seed)
     groups = [dict(params=params, lr=lr, start=lr) for params, lr in net.groups()]
     opt = torch.optim.Adam(groups, eps=1.0e-9, fused=(dev.type == "cuda"))
 
@@ -198,6 +205,7 @@ def train_refined(
             prev = (mismatch.detach(), uv.detach())
 
             (loss + reg).backward()
+            additional.accumulate(net, n)
             norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 0.28, foreach=True, error_if_nonfinite=True)
             opt.step()
             fitted.append(i)
@@ -209,6 +217,7 @@ def train_refined(
     net.write(out / "response.pt", n)
     report = dict(source=net.A.source, gaussians=len(net.A.x), rate=rate, steps=n, seed=seed,
                   unique_indices=len(set(fitted)), fitted_indices=fitted)
+    additional.report(report)
     (out / "fit.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     return out / "response.pt"
 

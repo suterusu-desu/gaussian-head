@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import torch
 from scipy.interpolate import LinearNDInterpolator
@@ -67,10 +69,11 @@ def _pressure(cap, rig, ids):
         w, k = cap.W[i], cap.K[i]
         uv = (p @ w[:3, :3].T + w[:3, 3]) @ k.T
         uv = uv[:, :, :2] / uv[:, :, 2:]
-        if not np.isfinite(uv).all() or uv.min() <= 1.0 or uv.max() >= 719.0:
+        frame = cap.sequence.image(i)
+        extent = np.array(frame.shape[1::-1]) - 1
+        if not np.isfinite(uv).all() or uv.min() <= 1.0 or (uv >= extent).any():
             raise ValueError(f"Glabella out of view in donor {i}")
         row_col = np.moveaxis(uv[:, :, ::-1] - 0.5, -1, 0)
-        frame = cap.sequence.image(i)
         rgb = np.stack(
             [
                 map_coordinates(frame[:, :, j], row_col, output=np.float32, order=1)
@@ -119,8 +122,47 @@ def _transport_region(rig):
     return ids, w[ids, None]
 
 
+def _measured_pressures(evidence, rig, actions):
+    """Match visible furrows to measured brow motion, keeping the two sides distinct."""
+    ev = evidence
+    lowered = np.minimum(ev.brow[:, 0], ev.brow[:, 1])
+    candidates = ev.select("pressure_candidates", lowered + .12 * ev.gap,
+                           (abs(ev.turn) < .32) & (lowered < 0) & (ev.gap < .08), 96)
+    contrast = _pressure(ev, rig, candidates)
+    good = candidates[contrast > 14.]
+    ev.receipt["pressure_peak_contrast"] = float(contrast.max())
+    # A missing one-sided furrow is not evidence for a bilateral fold. In
+    # that case use the GNM hemiface for the unobserved side. Never borrow a
+    # smile, pucker or raised brow to force a high-frequency response.
+    columns = []
+    for j, (left, right) in enumerate(_BROWS[:4]):
+        target = np.array([left, right])
+        signed = np.where(target < 0, -.032, .055 * target)
+        err = np.linalg.norm(ev.brow[good] - signed, axis=1)
+        active = np.where(target < 0, ev.brow[good] < -.009,
+                          np.where(target > 0, ev.brow[good] > .015, abs(ev.brow[good]) < .013))
+        valid = np.flatnonzero(active.all(1))
+        rows = good[valid[np.argsort(err[valid])[:6]]]
+        if len(rows) >= 2:
+            ev.record(f"pressure_{j}", rows)
+            columns.append(ev.e[rows, :200].mean(0))
+        elif j == 0:
+            ev.receipt["pressure_0"] = "GNM and measured brow descent, no resolved bilateral crease"
+            columns.append(actions["down"][:200])
+        else:
+            ev.receipt[f"pressure_{j}"] = "GNM hemifaces of the calibrated signed brow"
+            columns.append(np.concatenate([
+                (columns[0] if value < 0 else actions["up"] if value > 0 else np.zeros(200))[i*100:i*100+100]
+                for i, value in enumerate(target)
+            ]))
+    e = np.zeros((5, 383), "f")
+    e[:4, :200] = np.stack(columns)
+    e[4, :200] = ev.mean("lift")[:200]
+    return SimpleNamespace(e=e, g=np.zeros((5, 2), "f")), [[j] for j in range(4)], [4]
+
+
 @torch.no_grad()
-def pressure_controls(ctx, cap, actions, net):
+def pressure_controls(ctx, cap, actions, net, *, evidence=None):
     """Return calibrated action additions, leaving the model and incoming driver unchanged.
 
     All measured poses and images are from explicitly selected training windows.
@@ -139,23 +181,26 @@ def pressure_controls(ctx, cap, actions, net):
         raise ValueError("Pressure calibration needs the actor's own fitted skin")
     part = net.parts[2]
     driver = _Commands(actions)
-    rows = [_interval(cap.sequence, *window) for window in _COMMANDS]
-    lift = _interval(cap.sequence, *_LIFT)
-    scores = _pressure(cap, r, np.concatenate(rows))
-    # Reprojection changes slightly with each subject fit. Retain only measured
-    # furrows exceeding the native contrast floor in that exact command interval.
-    groups = []
-    for ids, contrast in zip(
-        rows,
-        np.split(scores, np.cumsum([len(group) for group in rows])[:-1]),
-        strict=True,
-    ):
-        donors = ids[contrast > 14.0]
-        if not len(donors):
-            raise ValueError(
-                f"No glabella contrast above 14 in training window {ids[0]}..{ids[-1]}"
-            )
-        groups.append(donors)
+    if evidence is not None:
+        cap, groups, lift = _measured_pressures(evidence, r, actions)
+    else:
+        rows = [_interval(cap.sequence, *window) for window in _COMMANDS]
+        lift = _interval(cap.sequence, *_LIFT)
+        scores = _pressure(cap, r, np.concatenate(rows))
+        # Reprojection changes slightly with each subject fit. Retain only measured
+        # furrows exceeding the native contrast floor in that exact command interval.
+        groups = []
+        for ids, contrast in zip(
+            rows,
+            np.split(scores, np.cumsum([len(group) for group in rows])[:-1]),
+            strict=True,
+        ):
+            donors = ids[contrast > 14.0]
+            if not len(donors):
+                raise ValueError(
+                    f"No glabella contrast above 14 in training window {ids[0]}..{ids[-1]}"
+                )
+            groups.append(donors)
     peak = np.mean(cap.e[lift, :200], 0).clip(-3.5, 3.5).astype("f")
 
     def pose(i):

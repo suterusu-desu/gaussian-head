@@ -73,6 +73,8 @@ class VolumetricStage:
         self.control = VolumetricController(actions_path)
         self.control.muscles = bool(self.control.d.get("frontalis", False))
         self.net = restore_volumetric_model(self.ctx, ckpt_path, device=self.device).eval()
+        if bool(self.control.d.get("guard_lid_travel", False)):
+            self.net.lid_field.support_domain = self.net.planes
         if bool(self.control.d.get("cranial_guard", False)):
             protect_transport(self.net)
         self.label = ckpt_path.parent.name

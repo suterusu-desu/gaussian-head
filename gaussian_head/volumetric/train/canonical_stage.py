@@ -338,13 +338,19 @@ def recombine_mobile_rest(base_avatar, detail_rest_pt: str | Path, out_dir: str 
     return dest / "rest.pt"
 
 
-def scan_motion_coverage(net, samples: TrainingSamples, out_dir: str | Path, skip: int = 1) -> Path:
+def scan_motion_coverage(net, samples: TrainingSamples, out_dir: str | Path, skip: int = 1, *,
+                         directional: bool = False) -> Path:
     """Accumulate per-Gaussian transmittance-weighted error across training poses and occlusion."""
     S = samples.S
     A = net.A
     if skip < 1:
         raise ValueError("skip must be positive")
     stats = torch.zeros(len(S.ranges) + 1, len(A.x), 8, device=A.x.device)
+    extra = {}
+    if directional:
+        from .directional import axis_energy, edge_tensor
+
+        extra["directions"] = stats.new_zeros(*stats.shape[:2], 3)
     for k in range(len(stats)):
         frames = S.split.neutral_train()[:: 2 * skip] + S.size if k == 0 else S.training(k)[::skip]
         print("scan", k, len(frames), "registered frames", flush=True)
@@ -352,8 +358,15 @@ def scan_motion_coverage(net, samples: TrainingSamples, out_dir: str | Path, ski
             samples.verify(i)
             e, g, W, K = samples.args(i)
             with torch.no_grad():
-                (x, cov, o, c), _, _, _, _ = net.field(e, g, W)
-            u = torch.zeros(len(x), 6, device=x.device, requires_grad=True)
+                record = getattr(A, "record_surface", False)
+                try:
+                    if directional:
+                        A.record_surface = True
+                    (x, cov, o, c), _, _, _, _ = net.field(e, g, W)
+                finally:
+                    if directional:
+                        A.record_surface = record
+            u = torch.zeros(len(x), 9 if directional else 6, device=x.device, requires_grad=True)
             y, _, feat, _ = project(x, None, None, o, c, W, K, A.bg, 720, A.eps, u, cov)
             y = y.detach()
             z = samples.target(i)
@@ -362,13 +375,18 @@ def scan_motion_coverage(net, samples: TrainingSamples, out_dir: str | Path, ski
             b = pred_b - target_b
             err = (y - z).abs().mean(-1)
             h = torch.stack([torch.ones_like(err), err, b, b.abs(), target_b.abs(), pred_b.abs()], -1)
+            if directional:
+                h = torch.cat([h, edge_tensor(z, y)], dim=-1)
             adj = torch.autograd.grad(feat, u, h)[0]
-            stats[k, :, :6] += adj
+            if directional:
+                extra["directions"][k, A.face] += axis_energy(
+                    x[A.face], A.deformed_support, W, K, adj[A.face, 6:])
+            stats[k, :, :6] += adj[:, :6]
             stats[k, :, 6] = torch.maximum(stats[k, :, 6], adj[:, 0])
             stats[k, :, 7] = torch.maximum(stats[k, :, 7], adj[:, 3])
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    save_torch(out / "visibility.pt", mass=stats)
+    save_torch(out / "visibility.pt", mass=stats, **extra)
     return out / "visibility.pt"
 
 
@@ -376,7 +394,8 @@ def scan_motion_coverage(net, samples: TrainingSamples, out_dir: str | Path, ski
 def grow_motion_aware_density(net, visibility_pt: str | Path, dest_dir: str | Path, ratio: float = 1.0) -> torch.Tensor:
     """Motion-aware 1-axis & 2-axis moment-matched Gaussian subdivision into the dense canonical field."""
     A = net.A
-    evidence = torch.load(visibility_pt, map_location=A.x.device, weights_only=True)["mass"]
+    scan = torch.load(visibility_pt, map_location=A.x.device, weights_only=True)
+    evidence = scan["mass"]
     per = evidence[:, :, :6]
     exposure = per[:, :, 0]
     b = per[:, :, 3] - per[:, :, 2].abs()
@@ -411,6 +430,14 @@ def grow_motion_aware_density(net, visibility_pt: str | Path, dest_dir: str | Pa
 
     k = torch.cat(children)
     four = torch.cat(cross)
+    if "directions" in scan:
+        from .directional import choose_axes
+
+        directed = choose_axes(axes, size, scan["directions"])
+        # Four-way splits already sample both directions.
+        directed[four] = axes[four]
+        print("Edge-directed splits", int((directed[k, 0] != axes[k, 0]).sum()), "/", len(k), flush=True)
+        axes = directed
     if len(k.unique()) != len(k):
         raise ValueError("Overlapping growth regions would subdivide a parent twice")
     parent = torch.cat((torch.arange(len(p), device=p.device), k, four, four))

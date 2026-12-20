@@ -6,6 +6,8 @@ Build a controllable **3D Gaussian head from eleven videos of one person**. The 
 
 Already have a build? [Open and validate it](#5-open-and-validate-the-head). For a CPU-only software check, [run the synthetic example](#cpu-smoke-test).
 
+**Recording new footage?** Follow the [full-head protocol](docs/FULL_HEAD.md). Keep the crown, fringe, ears and neck visible in all eleven takes. The example below enables this mode. To follow the guided R29 build, also supply a corresponding GNM neutral surface and extra expression sweeps. Either option works independently.
+
 ## 1. Check your footage before training
 
 Use one subject, a pale neutral background, consistent lighting and **24 fps** with exactly the frame counts below. Record the two orbits and five performances at **720 × 720**. The last four studies also accept **720 × 960 portrait**. Keep the entire crown, loose hair, ears, chin and base of the neck in view during each sweep. Keep a relaxed closed mouth, open eyes and a fixed expression through the neutral sweeps. Start each performance with five neutral frames.
@@ -17,13 +19,13 @@ Use one subject, a pale neutral background, consistent lighting and **24 fps** w
 | `quiet.mp4` | 192 | Frontal blink, closed-mouth smile, lip purse and round mouth |
 | `front.mp4` | 240 | Frontal jaw opening, brow lift, speech, grin, snarl, wink and gaze |
 | `right.mp4`, `left.mp4` | 240 | Right and left three-quarter expression performances |
-| `macro.mp4` | 240 | Close-up of the eyes, lips, teeth and changing gaze |
+| `macro.mp4` | 240 | For `full_head`, record frontal gaze changes, blinks and a smile with the entire head in frame. The original protocol used a close-up here. |
 | `closed.mp4`, `grin.mp4`, `vowel.mp4` | 240 | Move the camera around each sustained pose. Hold closed eyes, a toothy grin and an open vowel in separate clips. |
 | `gaze.mp4` | 240 | Frontal eye study. Look straight ahead first, then hold each new gaze steady between saccades. |
 
 For a held pose, move the camera around a still face. Keep the teeth, eyelids and nostrils sharp through the turn. Portrait framing gives the moving face more vertical samples while keeping the whole head in view. Retain the original exposures. The fitter builds its own tracking proxy and uses native pixels for the final measurements and appearance fit.
 
-**Timing matters as much as length.** The fitter assigns meaning to specific frames. For example, it samples the quiet smile at frames 96–113 and the lip purse at 154–166, counting from zero. The frontal brow lift uses frames 38–45. A different performance at those times teaches the wrong controls even if all files decode.
+**Timing matters as much as length in the original protocol.** Without `full_head`, the fitter samples the quiet smile at frames 96–113 and the lip purse at 154–166, counting from zero. The frontal brow lift uses frames 38–45. A different performance at those times teaches the wrong controls even if all files decode. The full-head path selects calibration examples from measured expressions within the prescribed takes.
 
 Before capturing another person, review the [capture protocol](docs/RAW_VIDEO.md#inputs), [pose windows](gaussian_head/volumetric/train/calibrate_controls.py) and [tracking crop assumptions](gaussian_head/raw/tracking.py). For existing footage with other timing or framing, adapt the calibration and tracking code first. This release targets this specific sequence.
 
@@ -96,7 +98,7 @@ print("gsplat forward and backward OK on", torch.cuda.get_device_name())
 
 This block downloads or reuses the official GNM v4 head, locates the 68-point landmark file and fitter vertex groups, and extracts the [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) model used for initial tracking. The 478-point detector and GNM's 729-point GLR model do different jobs. Keep both. GNM Prediction fetches additional model weights on first use.
 
-Run this once. It writes `footage.json` without overwriting an existing manifest. To keep your own filenames, edit its video paths before starting. Paths are relative to the manifest unless absolute. See the [manual JSON example](docs/RAW_VIDEO.md#inputs) if you already have the dependencies.
+Run this once. It writes `footage.json` without overwriting an existing manifest. To keep your own filenames, edit its video paths before starting. Paths are relative to the manifest unless absolute. For the older, fixed-timing protocol, remove `full_head` and follow the [original capture windows](docs/RAW_VIDEO.md#inputs).
 
 <details>
 <summary>PowerShell · resolve model paths and write footage.json</summary>
@@ -137,7 +139,7 @@ config = dict(
     dynamic_raw=["video/" + name + ".mp4" for name in ("quiet","front","right","left","macro")],
     held_raw=["video/" + name + ".mp4" for name in ("closed","grin","vowel","gaze")],
     gnm_model=str(head), landmarks=str(sparse), vertex_groups_dir=str(groups),
-    mesh_tflite=model.name, normalize_head_frame=True, measure_gaze_holds=True,
+    mesh_tflite=model.name, normalize_head_frame=True, measure_gaze_holds=True, full_head=True,
 )
 if os.environ.get("GSPLAT_CUDA_DIR"):
     config["gsplat_cuda_dir"] = str(Path(os.environ["GSPLAT_CUDA_DIR"]).resolve(strict=True))
@@ -179,7 +181,7 @@ The [raw runner](gaussian_head/raw/pipeline.py) records completed subprocesses, 
 | `motion` → `refine` | Register motion, train the response, measure where new Gaussians are needed and refine the denser field. |
 | `torso` → `controls` | Fit shoulder motion, appearance and independent controls. `capture.json` now describes the registered sequence. |
 | `oral` → `combine` | Calibrate the mouth, eyes, skin and hair. Reload `combined/actor.json` as the comparison point for the eye fit. |
-| `refine_eyes` → `playback` | Fit lid, lens and reflection motion. Write `final/actor.json` and a separate playback track. |
+| `refine_eyes` → `playback` | Fit lid, lens and reflection motion. In full-head mode, `actuation` then fits live blink, gaze and smile controls. Open `final/actor.json`. Playback has a separate track. |
 
 For a second checkpoint after decoding, add `--through observations` to the `--start cameras` command. Continue with `--start cloud` after inspecting the camera solve.
 
@@ -196,11 +198,11 @@ $actor = "$run\final\actor.json"
 $registered = "$run\capture.json"
 $playback = "$run\playback\playback.json"
 & $py -m gaussian_head.volumetric.train inspect $registered
-& $gh volumetric-studio $actor --tracks $registered
+& $gh volumetric-studio $actor --tracks $registered --whole-head
 ```
 
 1. **Compare against the capture.** Select a take and press **Space**. The original frames and the rendered pose share a camera. Use **D** for the difference view and the arrow keys to step through blinks, turns, speech and releases. Drag to orbit the fitted pose. Double-click to restore the matched camera.
-2. **Test independent motion.** Choose **Live** or launch `& $gh volumetric-studio $actor`. Press **B** to blink. Try a smile reversal with the jaw held open, then change gaze with the mouth held still. Inspect eyelid contact, catchlights, teeth, cheek motion and the silhouette from several angles.
+2. **Test independent motion.** Choose **Live** or launch `& $gh volumetric-studio $actor --whole-head`. Press **B** to blink. Use **H** to toggle the wide inspection lens and see the entire field without portrait falloff. Try a smile reversal with the jaw held open, then change gaze with the mouth held still. Inspect eyelid contact, catchlights, teeth, cheek motion and the silhouette from several angles.
 3. **Check corrected playback separately.** Run `& $gh volumetric-studio $actor --tracks $playback`. This track can adjust upper-face controls using the recorded images. Use `capture.json` for training and registered evaluation. Live controls work without either track.
 
 ### Save evidence
@@ -231,7 +233,9 @@ Keep `final/actor.json` as the primary result. The optional [eye and mouth calib
 
 ## What has been reproduced
 
-**Current development checkpoint.** The corrected GLR ViT-Large tracker was exercised from eleven raw clips through the 7,200-step response refinement, with 361 neutral, 1,152 performance and 241 held views. The resulting 730,719-Gaussian field is an intermediate checkpoint. Appearance training and full motion validation of that actor remain open. For the last end-to-end R28r build, use revision `3f070d2` and its matching instructions.
+**R29 guided full-head build.** A staged reconstruction used eleven complete videos, a fixed neutral guide derived from earlier work and 21 additional studies. It produced a live 728,366-Gaussian actor. The run registered 361 neutral views, 1,152 performance frames and 266 views of held poses. All 815 accepted extra training views contributed to the response fit or refinement. None of the 277 reserved extra views entered those draws. See the [R29 inputs and verification limits](docs/FULL_HEAD.md#guided-r29-run).
+
+**Core-only evidence.** The earlier eleven-video ViT-Large run reached a 730,719-Gaussian intermediate field. It used different footage. The eleven core takes of R29 provide the required expression examples, but the guided result does not establish the quality of an eleven-video-only rebuild. To recover the R28r code and its matching instructions, use revision `3f070d2`.
 
 **R28r reference.** The following results describe the earlier pipeline and its original capture set.
 

@@ -200,7 +200,7 @@ def _tissue(rig, cloud, W, K, frames, captures, shell):
 
 
 @torch.no_grad()
-def make_field(rig,cloud,W,K,frames,captures, *, shell=None):
+def make_field(rig,cloud,W,K,frames,captures, *, shell=None, skin_observations=None):
     """Keep the volumetric exterior unchanged. Refit only mobile regions."""
     V,F,G=rig.V_rest_np,rig.F_np,rig.G
     attach=attach_to_gnm_mesh(cloud['x'],V,F,G)
@@ -215,10 +215,10 @@ def make_field(rig,cloud,W,K,frames,captures, *, shell=None):
     merged['rest']=V
     return separate_hair_ears_and_resample_skin(
         merged,F,G,_boundary(F,G['eye_sockets']),_boundary(F,G['mouth_sock']),W,K,frames,
-        neck_weights=rig.W_lbs_np[0])
+        neck_weights=rig.W_lbs_np[0], skin_observations=skin_observations)
 
 
-def run_attach(ctx,scene,neutral,out,captures=None):
+def run_attach(ctx,scene,neutral,out,captures=None, *, guided_surface=False):
     out=Path(out)
     path=out/'field.npz'
     if path.exists():
@@ -231,6 +231,13 @@ def run_attach(ctx,scene,neutral,out,captures=None):
     rig = contact_rest(rig, W, K, Path(captures) if captures else Path(scene).parent)
     with np.load(out/'cloud.npz') as data:
         cloud={k:data[k] for k in 'xqsocH'}
-    field=make_field(rig,cloud,W,K,frames,captures or Path(scene).parent,shell=shell)
+    observations = None
+    if guided_surface:
+        from .subject import _cameras
+
+        # Use exactly the warm triangulated points that constrained this identity.
+        observations = _cameras(scene)[2]
+    field=make_field(rig,cloud,W,K,frames,captures or Path(scene).parent,shell=shell,
+                     skin_observations=observations)
     write_npz(path,**field)
     print('Attached',len(field['x']),'mobile',int(field['count']),'skin',int(field['skin']),flush=True)

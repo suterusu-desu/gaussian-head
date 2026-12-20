@@ -63,6 +63,20 @@ def aggregate(a, b, v0, v1, size):
     return np.concatenate([move, np.sqrt(err), coverage[..., None]], 3)
 
 
+def _flow_window(seq, take):
+    """Keep the tracking support proportional to the measured canthus width."""
+    start, stop = seq.split.segments[take - 1]
+    if not Path(seq.paths.features_npz).with_name("full_head.json").is_file():
+        return 15 if start == 912 else 11
+    ids = seq.training(take)
+    if not len(ids) or (ids < start).any() or (ids >= stop).any() or seq.check[ids].any():
+        raise ValueError("Expected training samples for the current take")
+    width = np.median(seq.observed["eye_span"][ids])
+    if not np.isfinite(width) or width <= 0:
+        raise ValueError("Missing visible canthus width")
+    return 2 * int(np.clip(np.rint(.075 * width), 4, 7)) + 1
+
+
 def measure(S):
     m = S.observed
     N = S.dyn_size
@@ -89,13 +103,14 @@ def measure(S):
         return cv.cvtColor(S.image(i), cv.COLOR_RGB2GRAY)
 
     data = np.zeros((N, 2, 2, 3, 5), "f")
-    for start, end in SEGMENTS:
+    for take, (start, end) in enumerate(SEGMENTS, 1):
+        window = _flow_window(S, take)
         a = gray(start)
         v = seed(start)
         for j in range(start + 1, end):
             b = gray(j)
             v2 = seed(j)
-            data[j] = aggregate(a, b, v, v2, 15 if start == 912 else 11)
+            data[j] = aggregate(a, b, v, v2, window)
             a = b
             v = v2
         print(

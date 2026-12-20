@@ -27,6 +27,7 @@ def main(argv=None):
     cloud.add_argument("--sh-epochs", type=int, default=8)
     cloud.add_argument("--background", type=float, default=0.802)
     attach.add_argument("--captures", type=Path, help="Calibrated stereo fits and mattes beside scene.npz by default")
+    attach.add_argument("--guided-surface", action="store_true", help="Preserve the registered neutral surface")
     parent.add_argument("captures", type=Path)
     parent.add_argument("--align", type=int, default=400)
     parent.add_argument("--stage1", type=int)
@@ -47,7 +48,7 @@ def main(argv=None):
     elif args.mode == "attach":
         from .field_attach import run_attach
 
-        run_attach(ctx, args.scene, args.neutral, args.out, args.captures)
+        run_attach(ctx, args.scene, args.neutral, args.out, args.captures, guided_surface=args.guided_surface)
     else:
         from .field_train import run_parent
 

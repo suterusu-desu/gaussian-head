@@ -14,6 +14,7 @@ from ..volumetric.controls import VolumetricController
 from ..volumetric.loader import restore_volumetric_model
 from ..volumetric.train.calibrate_controls import calibrate_actor_controls
 from ..volumetric.train.capture import RegisteredCapture
+from .control_evidence import full_head_evidence
 from .eyelids import eyelid_controls
 from .lower import lower_controls
 from .pipeline import _write
@@ -57,19 +58,20 @@ def calibrate(ctx, cap, folder):
     torch.set_num_threads(2)
     if cap.e.shape[1] != 383:
         raise ValueError("Need a registered GNM performance")
-    basic = calibrate_actor_controls(ctx, cap.sequence, cap.driver, folder / "base")
+    evidence = full_head_evidence(cap)
+    basic = calibrate_actor_controls(ctx, cap.sequence, cap.driver, folder / "base", evidence=evidence)
     with np.load(basic, allow_pickle=False) as data:
         actions = dict(data)
     net = restore_volumetric_model(ctx, device="cpu").eval().requires_grad_(False)
-    actions.update(witnesses(cap))
-    actions.update(quiet_brow=quiet_brow(cap), frontalis=True, leverage=True)
-    actions.update(elevated(cap, actions, net))
+    actions.update(witnesses(cap, evidence=evidence))
+    actions.update(quiet_brow=quiet_brow(cap, evidence=evidence), frontalis=True, leverage=True)
+    actions.update(elevated(cap, actions, net, evidence=evidence))
     print("measured gaze, canthus and brow", flush=True)
-    actions.update(pressure_controls(ctx, cap, actions, net))
+    actions.update(pressure_controls(ctx, cap, actions, net, evidence=evidence))
     print("measured fold pressure", flush=True)
-    actions.update(eyelid_controls(ctx, cap, actions))
+    actions.update(eyelid_controls(ctx, cap, actions, evidence=evidence))
     print("calibrated blink and squint", flush=True)
-    actions.update(lower_controls(ctx, cap, actions, net=net))
+    actions.update(lower_controls(ctx, cap, actions, net=net, evidence=evidence))
     print("calibrated jaw, purse and lateral actions", flush=True)
     A = net.A
     joints = np.load(ctx.resolve_subject())["joints"]
@@ -95,6 +97,8 @@ def calibrate(ctx, cap, folder):
             checkpoint_sha256=file_sha256(ctx.checkpoint),
         ),
     )
+    if evidence is not None:
+        _write(folder / "control_evidence.json", evidence.receipt)
     _write(folder / "actor.json", asdict(replace(ctx, actions=out)))
     return folder / "actor.json"
 

@@ -58,6 +58,8 @@ def main():
             cmd.add_argument("--rate", type=float, default=1.0)
         if key == "response":
             cmd.add_argument("--rest-tag", default="dense1")
+        if key in ("response", "refine"):
+            cmd.add_argument("--supplement-root", type=Path, help="Reconstruction with registered additional views")
         if key == "refine":
             cmd.add_argument("--dense-dir", help="Optional output directory from density")
         if key == "density":
@@ -89,6 +91,8 @@ def main():
         if not (seq.paths.motion_dir / "timing.npy").is_file():
             parser.error("Temporal supervision requires motion_dir/timing.npy")
         params = dict(steps=args.steps, seed=args.seed, rate=args.rate)
+        if args.command in ("response", "refine"):
+            params["supplement_root"] = args.supplement_root
     if args.command == "register":
         if args.steps is not None and args.steps <= 0:
             parser.error("Steps must be positive")
