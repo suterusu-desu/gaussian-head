@@ -1,5 +1,7 @@
 # Optional oral field
 
+For a completed full-head build with separate smile and open-vowel holds, the [measured oral field](measured-oral.md) keeps the actor's existing jaw controls and fits the material on CPU.
+
 An oral fit adds measured crown surfaces, aperture-dependent light, local gingival colour and a jaw correction to an existing volumetric actor. The surfaces use the actor's original rigid Gaussian slots. Upper crowns stay in the head frame and lower crowns follow the measured jaw transform. The runtime uses current anatomy and keeps no image, frame index or camera lookup.
 
 ## Inputs

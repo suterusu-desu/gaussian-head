@@ -758,6 +758,14 @@ class Dental(Articulate):
                 c = self.relief.apply(x, W, c)
             if hasattr(self, "skin_support"):
                 c = self.skin_support.apply(x, W, c, e)
+            if hasattr(self, "mandible"):
+                x, cov, o, c = self.mandible.apply((x, cov, o, c), V, W)
+            if hasattr(self, "anterior"):
+                x, cov, o, c = self.anterior.apply((x, cov, o, c), W)
+            if hasattr(self, "throat"):
+                x, cov, o, c = self.throat.apply((x, cov, o, c), W)
+            if hasattr(self, "sagittal"):
+                x, cov, o, c = self.sagittal.apply((x, cov, o, c), V)
             if fade:
                 c, o = self.display(x, W, c, o)
             state = (x, cov, o, c)

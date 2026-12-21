@@ -31,6 +31,10 @@ Set `"surface_guide": "geometry/neutral.npz"` to supply a corresponding neutral 
 
 The guide must contain finite floating-point XYZ `vertices` and integer `quads` with the exact topology, winding and ordering produced by two [Catmull–Clark subdivisions](../gaussian_head/raw/surface_transfer.py) of GNM v4 Head. Arbitrary OBJ files, reordered vertices and a posed head will not work. The fitter aligns the guide and uses local normal offsets on the measured subject. The original topology, joints and expression basis drive the splats. The attachment stage uses the triangulated capture to constrain subsequent center adjustments. Check `capture/identity.json` and `field/field.npz` before continuing.
 
+The guide constrains the interior of the mobile skin mask. Its influence fades near boundaries. Lips, mouth lining, eye sockets, eyes, ears, temples and forehead are excluded. A neutral guide can help the outer lid and cheek shape, but it carries no lid trajectory, dental contact or expressive corrections. Save the comparison with the unassisted reconstruction. Agreement with a surface distilled from the same actor is weaker evidence than an improvement against reserved camera views.
+
+When refining a mesh against a previous actor, [export matched controls](#export-matched-controls-for-a-mesh-fit) as well. Keep them separate from the neutral input.
+
 ## Optional additional studies
 
 Set `"supplement": "studies/clips.json"` in the main manifest. The study file contains a list of **original** MP4s with paths relative to that file. Give each a unique short ID. An `orbit` holds a single expression through a camera arc. A `motion` keeps a steady camera through an expression. Both accept 96–600 frames at 24 fps, 720 × 720 or 720 × 960. Use independent takes. Do not duplicate the primary tracks or include rejected clips, holdout-only footage or rendered comparisons.
@@ -93,6 +97,188 @@ The first pass measures which skin Gaussians contributed to a sample of training
 The new actor also has a smoother jaw and smile control table. If downward diagonal looks are missing and the measured axes have enough samples, it estimates the two diagonals relative to a single resting gaze.
 
 Keep `$variant\actor.json`, `actions.npz`, `skin.npz` and `fit.json` together. The actor still references the original run. To compare, launch the same command with `$actor`. Use **Live** for wide smiles at both profiles, sustained jaw opening through a frown and smile, and looking down to each side. Registered playback bypasses those live controls. Check for softer stubble, residual neck shadows, lower lip clearance and eyelid contact. The calibration cannot restore missing silhouette detail or correct a poor blink endpoint.
+
+## Optional motion and material passes
+
+Start with the multiview variant above. Keep the original project, capture registration, checkpoints and source paths in place. The examples use the render environment and a fresh output directory for each pass. Each new actor references its inputs. Open the preceding `actor.json` to compare or revert. None of these commands changes the GNM model.
+
+### Motion
+
+Run this CPU step on a completed full-head actor with the independently controlled eyelids and signed jaw table.
+
+```powershell
+$motion = "$run\motion"
+& $py -m gaussian_head.raw.signed_motion "$variant\actor.json" $registered --out $motion --grin --release --cheek --blink
+if ($LASTEXITCODE) { throw "Motion calibration failed" }
+& $gh volumetric-studio "$motion\actor.json" --tracks $registered --whole-head
+```
+
+Each switch can be tested separately by starting from the same actor and choosing a fresh output directory. The pass writes a new action bank and a `fit.json` with the training donors and input hashes.
+
+| Switch | What changes | How to check it |
+| --- | --- | --- |
+| `--grin` | Fits the jaw hinge during a broad smile using the actor’s own laugh and lip opening. | Hold a wide smile and open and close the jaw. Watch the chin, lower teeth and corners in profile. |
+| `--release` | Reduces the manual frown as the jaw opens. | Sweep from negative to positive smile at several jaw openings. Check the return through zero. |
+| `--cheek` | Fits the cheek lift, fold and lower-lid response of the moving grin. | Compare a quiet held smile and an active laugh, including both three-quarter views. |
+| `--blink` | Interpolates the learned lid correction along the blink stroke while the rig moves. | Test slow closures and fast releases in straight, high and diagonal gaze. Check for premature reopening. |
+
+Use **Live** to test these controls. A registered performance supplies its own GNM packets and bypasses manual smile and jaw synthesis. To inspect how the field renders the tracked performance, play the same take on the same camera with both actors. See [control calibration and ordering](performance-controls.md#fit-the-live-expression-controls) for the individual switches and how they interact with earlier actors.
+
+### Eyes at steep gaze
+
+If you have a separate, uncropped recording with a held upward diagonal and a reversal, follow [measured gaze](measured-gaze.md). Reserve the return and opposite direction before fitting. Supply the resulting actor to the next pass in place of `$motion\actor.json`. Keep the original eye calibration available for a comparison on both the new take and the core recordings.
+
+### Teeth and inner cheek
+
+This CPU pass needs separate angular holds of a smile and an open vowel. Check the [measured oral guide](measured-oral.md) for the required tooth visibility and the limits of the reconstruction.
+
+```powershell
+$mouth = "$run\measured-oral"
+& $py -m gaussian_head.raw.measured_oral --actor "$motion\actor.json" --capture $registered --footage "$run\raw.json" --dense "$run\dense" --out $mouth
+if ($LASTEXITCODE) { throw "Oral calibration failed" }
+& $gh volumetric-studio "$mouth\actor.json" --tracks $registered --whole-head
+```
+
+For independent occlusion between the two arches, add `--opposed` to the calibration command and choose a fresh output directory. That variant also needs a C++17 compiler. Compare the gap at both canines through a held smile and an open vowel before continuing.
+
+### Lower chin
+
+If a dark rim follows the chin against a light background, inspect the complete neutral, closed-eye, smiling and open-vowel sweeps. The following experimental pass measures the discrepancy along visible skin boundaries, transports the existing Gaussians and their covariances together, then fits the color of the exposed material. It requires a light neutral backdrop and direct registered views that show the underside of the chin. `prepare` uses the original video grid even for portrait recordings. It excludes reserved and interpolated rows.
+
+```powershell
+$chin = "$run\chin"
+$inputActor = "$mouth\actor.json"
+& $py -m gaussian_head.raw.mandible prepare $inputActor --out $chin --capture $registered --footage "$run\raw.json"
+if ($LASTEXITCODE) { throw "Chin observation preparation failed" }
+foreach ($step in @("contours", "fit", "evidence", "finish")) {
+    & $py -m gaussian_head.raw.mandible $step $inputActor --out $chin
+    if ($LASTEXITCODE) { throw "Chin calibration failed at $step" }
+}
+& $gh volumetric-studio "$chin\actor.json" --tracks $registered --whole-head
+```
+
+Only `contours` and `evidence` need CUDA. For a shared GPU, run these two commands separately. `observations.json` records source hashes and sample counts. The fitted contour errors in `fit.json` describe a linear approximation on training views. Inspect the final moving field against independent views, including a high angle where the chin overlaps the neck. The output actor loads `mandible.npz` and still depends on the earlier run.
+
+### Hair and collar silhouette
+
+This optional pass addresses opaque sheets extending into the background. It needs the original neutral orbits, their unmodified source paths, the rest field and its density ancestry. Skip this pass if the actor already lists `silhouette`. If the same run already has a verified `silhouette/fit.json`, run only the bind command with a new output name. Only `solve` uses CUDA.
+
+```powershell
+$current = "$chin\actor.json"
+& $py -m gaussian_head.raw.silhouette $run prepare
+if ($LASTEXITCODE) { throw "Silhouette observations failed" }
+& $py -m gaussian_head.raw.silhouette $run solve
+if ($LASTEXITCODE) { throw "Silhouette solve failed" }
+& $py -m gaussian_head.raw.silhouette $run bind --actor $current --out "$run\contour-actor.json"
+if ($LASTEXITCODE) { throw "Silhouette binding failed" }
+$current = "$run\contour-actor.json"
+```
+
+### Chin motion, facial profile and throat
+
+Keep the original chin observation folder. These passes expect the same upstream actor files that produced those observations. Additional calibration entries may be added between passes. For example, changing the tooth model after the chin fit requires a fresh chin fit. If you skipped the silhouette pass, set `$current = "$chin\actor.json"` first.
+
+```powershell
+& $py -m gaussian_head.raw.mandible.strain $current --capture $registered --out "$run\chin-strain"
+if ($LASTEXITCODE) { throw "Chin strain fit failed" }
+$current = "$run\chin-strain\actor.json"
+foreach ($step in @("shape", "light", "finish")) {
+    & $py -m gaussian_head.raw.mandible.profile $step $current --observations $chin --out "$run\profile"
+    if ($LASTEXITCODE) { throw "Facial profile fit failed at $step" }
+}
+$current = "$run\profile\actor.json"
+foreach ($step in @("prepare", "fit", "light", "finish")) {
+    & $py -m gaussian_head.raw.mandible.throat $step $current --observations $chin --out "$run\throat"
+    if ($LASTEXITCODE) { throw "Throat calibration failed at $step" }
+}
+$current = "$run\throat\actor.json"
+& $gh volumetric-studio $current --tracks $registered --whole-head
+```
+
+The strain pass limits shortening of the chin during a smile. The profile pass measures the neutral contour across the horizontal orbit. It moves the surface and its footprints together and reduces the correction as the lips articulate. The throat pass measures the neck separately and fits optical depth and radiance. The profile `light` step and throat `fit` and `light` steps need CUDA. Run them separately if you share a device. Keep the input actor fixed between steps of each pass and preserve each actor for comparison.
+
+Check both profiles during a pause, smile, wide opening and return. Include the upward view where the rear surface can show through. The chin can move in depth even at the same jaw opening. If independent chin and throat controls are useful, [install them on the last actor](performance-controls.md#drive-the-chin-and-throat) before bundling. They start at zero.
+
+### Complete the combined calibration
+
+For the combined variant, follow the sequence above with all four motion switches, the [chief-ray gaze fit](measured-gaze.md), and `--opposed` on the oral fit. Substitute the output of the gaze fit for the motion actor at the oral step. Keep the exact same diagonal study, detector and exclusive training boundary when fitting the brow. In the example below, `$recording` and `$model` refer to the files used in measured gaze. `$current` starts at the throat actor. All remaining fitting steps run on CPU.
+
+```powershell
+& $py -m gaussian_head.raw.sagittal install $current --out "$run\sagittal"
+if ($LASTEXITCODE) { throw "Chin and throat controls failed" }
+& $py -m gaussian_head.volumetric.ocular.brow --actor "$run\sagittal\actor.json" `
+    --capture $registered --recording $recording --mesh-tflite $model `
+    --train-end 60 --output "$run\brow"
+if ($LASTEXITCODE) { throw "Brow calibration failed" }
+& $py -m gaussian_head.raw.measured_oral.fold --actor "$run\brow\actor.json" `
+    --capture $registered --footage "$run\raw.json" --out "$run\fold"
+if ($LASTEXITCODE) { throw "Mouth fold calibration failed" }
+$current = "$run\fold\actor.json"
+& $gh volumetric-studio $current --tracks $registered --whole-head
+```
+
+The [fold pass](measured-oral.md#protect-the-inner-fold-in-an-open-smile) needs evidence of a compressed upper lip during an open smile. Leave it out if this motion is missing. Preserve the previous actor and compare before bundling. An optional fit that lacks evidence can fail on a new subject.
+
+### Check for flashes in fine hair
+
+Turn a fixed expression through a full arc on both dark and light backgrounds. A silhouette fit can compensate for less opacity on one background by increasing the brightness of a strand in every direction. A few strands may briefly light up as they pass the cheek. If this occurs, try this optional CPU step after the silhouette fit and before packaging.
+
+```powershell
+& $py -m gaussian_head.raw.strand_radiance --actor $current --out "$run\strand"
+if ($LASTEXITCODE) { throw "Strand radiance calibration failed" }
+& $gh volumetric-studio "$run\strand\actor.json" --tracks $registered --whole-head
+```
+
+This writes a separate actor, visibility archive and fit receipt. The step computes a conservative upper bound for the directional color in each spherical harmonic band. For large increases beyond both the shader's white range and the old opacity-weighted bound, it moves the color coefficients back toward the measured rest field. It preserves every center, scale, orientation and opacity. Some fine hairs can darken against the original pale plate. Review motion through the original problem angles and check the whole silhouette against the source. If the comparison favors this version, set `$current = "$run\strand\actor.json"`.
+
+## Export matched controls for a mesh fit
+
+An actor can translate the same OpenXR command into a different motion than a generic rig. For example, an actor may have a measured correction for lip lift when the jaw is open. To compare equivalent poses, use the coefficients it actually applied. A separate test with the original channel values checks whether the two controllers behave alike.
+
+Use the render environment on CPU. Choose an unpackaged actor or a verified bundle and a new private destination. Each row names one pose and gives either viewer controls or OpenXR weights. Always start with the neutral row.
+
+```powershell
+@'
+[
+  {"name":"neutral","actor":{}},
+  {"name":"half_blink","openxr":{"eyes_closed_l":0.5,"eyes_closed_r":0.5}},
+  {"name":"blink","openxr":{"eyes_closed_l":1.0,"eyes_closed_r":1.0}},
+  {"name":"jaw_smile","openxr":{"jaw_drop":0.7,"lip_corner_puller_l":0.7,"lip_corner_puller_r":0.7}},
+  {"name":"brow","actor":{"brow":1.0}},
+  {"name":"gaze_blink","actor":{"gaze_x":24.0,"gaze_y":16.0,"blink":1.0}}
+]
+'@ | Set-Content -Encoding ascii "$run\poses.json"
+& $py -m gaussian_head.volumetric.pose_guide $current "$run\poses.json" --out "$run\pose-guide"
+if ($LASTEXITCODE) { throw "Pose guide export failed" }
+```
+
+Read `manifest.json` for the ordered filenames, controls and hashes. Open each numbered NPZ with `allow_pickle=False`. Keep these per-actor arrays private.
+
+| Array | Use |
+| --- | --- |
+| `pose` | Full viewer packet. Keep all channels when replaying this actor. |
+| `pca`, `gaze` | 383 registered expression coefficients and separate yaw/pitch in degrees. Gaze may be one pair per eye. Use the actor’s joint convention and convert gaze into the rig’s joint frames. |
+| `vertices`, `motion` | Evaluated 17,821-vertex GNM cage and its difference from the exported neutral, in the actor’s millimetre frame. |
+| `W` | World-to-camera transform used during evaluation. |
+
+Keep expression coefficients, eye rotations and calibrated control corrections separate. If a downstream rig already applies PCA, compare its resulting motion to `motion` before solving any residual. Adding the entire motion a second time will exaggerate expression. Some corrections affect only the Gaussians. The cage alone cannot reproduce the visible surface. Compare full-head projections and check contacts through intermediate poses and reversals. Only the new corresponding level-two neutral goes back into `surface_guide`.
+
+### Measure depth along the viewing ray
+
+For a downstream surface fit, [ray_depth.py](../gaussian_head/volumetric/ray_depth.py) provides an optional measurement alongside the ordinary alpha-weighted center depth. A sloping Gaussian has different depths across its footprint. Project its covariance with the same pinhole Jacobian and pixel variance as the rasterizer. Eight extra channels carry the local slopes, intercepts, tissue support and conditional variance through ordinary front-to-back compositing.
+
+Use the stage in its measured pose, with presentation fade disabled. Here `field` is the tuple from `stage.net.field(...)[0]`, `W` and `K` are the exact camera tensors, and `skin` holds one tissue weight per Gaussian on the same device.
+
+```python
+from gaussian_head.volumetric import ray_depth
+
+x, cov, opacity, color = field
+extra = ray_depth.features(x, cov, W, K, stage.A.eps, skin)
+rgb, alpha, mass, _ = stage.net.raster(field, W, K, size, extra)
+rays = ray_depth.resolve(mass, alpha, W, K)
+```
+
+Compare `rays.depth` across overlapping views at the original sensor resolution. Only use `rays.tissue` where `rays.fraction` and opacity support the same skin layer. A hair, eyelash or tooth can otherwise masquerade as skin. Preserve an independent measure of depth variation **between** contributors. The returned `within_sigma` describes thickness inside a single contributor. Compare the RGB output to an unmodified stage render and verify that both use the same pinhole. Consistency across cameras alone cannot establish anatomical accuracy.
 
 ## Review the result
 

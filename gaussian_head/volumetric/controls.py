@@ -74,8 +74,15 @@ def _coupling_apply(D: dict, e: np.ndarray, j: float, s: float) -> np.ndarray:
     return out
 
 
-def _signed_smile(j: float, s: float) -> float:
-    return lerp(s, _smooth_signed(s), _ease_f((j - 0.55) / 0.36))
+def _signed_smile(j: float, s: float, *, release: bool = False) -> float:
+    start = s
+    if release:
+        if s <= 0.0:
+            return _smooth_signed(s)
+        # Keep the positive pose path. A compact change of speed gives zero
+        # slope at the join and unit slope at full effort for every aperture.
+        start -= s * (1.0 - s) ** 2 / (1.0 + 8.0 * s)
+    return lerp(start, _smooth_signed(s), _ease_f((j - 0.55) / 0.36))
 
 
 def _hinge_amount(j: float, s: float, p: float = 0.0, tongue: float = 0.0) -> float:
@@ -272,6 +279,20 @@ class VolumetricController:
         self.zero = np.zeros(383, "f")
         if self.xr.shape != (68, 383):
             raise ValueError("Expected 68-channel mapping")
+        if "signed_release" in self.d:
+            flag = self.d["signed_release"]
+            if flag.shape != () or flag.dtype.kind != "b":
+                raise ValueError("Expected a boolean signed_release switch")
+            if flag and not (self.d.get("signed_effort") and self.d.get("jaw_from_rest") and "jaw_surface" in self.d):
+                raise ValueError("Signed release requires an actor-calibrated jaw and smile")
+        if "grin_bridge" in self.d:
+            knots = np.asarray(self.d.get("jaw_knots"))
+            bridge = self.d["grin_bridge"]
+            if (knots.ndim != 1 or knots.dtype.kind != "f" or len(knots) < 2 or
+                    knots[0] != 0 or knots[-1] != 1 or not (np.diff(knots) > 0).all() or
+                    "jaw_companion" not in self.d or bridge.shape != (len(knots), 182) or
+                    bridge.dtype.kind != "f" or not np.isfinite(bridge).all() or np.any(bridge[[0, -1]])):
+                raise ValueError("Expected a finite grin_bridge with fixed endpoints on the jaw axis")
         for key in ("squint_open", "smile_pressure"):
             if key in self.d:
                 v = self.d[key]
@@ -312,18 +333,23 @@ class VolumetricController:
         pos = lambda t: max(t, 0.0)
         j = max(q["jaw"], 0.51 * q["tongue"])
         depression, companion = corner_command(D, self.both[30], q, j)
+        release = bool(D.get("signed_release", False))
         if bool(D.get("signed_effort", False)):
-            q["smile"] = _signed_smile(j, q["smile"])
+            q["smile"] = _signed_smile(j, q["smile"], release=release)
         s = q["smile"]
         p = q["pucker"]
         a = curve(j, [0.0, 0.42, 1.0], [self.zero, D["jaw_mid"], D["jaw_full"]])
         b = curve(j, D.get("smile_axis", [0.0, 0.56, 0.79, 1.0]), [D["closed"], D["teeth"], D["grin"], D["laugh"]])
         e = lerp(a, b, pos(s))
-        e = e + pos(-s) * depression * (1.0 - 0.45 * j)
+        e = e + pos(-s) * depression * (1.0 - j if release else 1.0 - 0.45 * j)
         if "jaw_surface" in D:
             e = _coupling_apply(D, e, j, s)
         if "jaw_companion" in D:
             e = _hinge_apply(e, D["jaw_companion"], j, s, p, q["tongue"])
+        if "grin_bridge" in D and s > 0.0 and 0.0 < j < 1.0:
+            # The bridge already carries jaw dependence. Keep the same
+            # smile, pucker and tongue gates as the free hinge.
+            e = _hinge_apply(e, _hermite(j, D["jaw_knots"], D["grin_bridge"]), 1.0, s, p, q["tongue"])
         if "purse_lower" in D:
             e = _purse_apply(D, e, j, s, p)
         else:

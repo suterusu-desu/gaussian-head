@@ -121,7 +121,11 @@ HEIGHTS = {
 
 def _observe(stage, q, res, camera=None, *, measure=True):
     e, g, w, k = stage.prepare(q, n=res)
-    x, cov, opacity, color = stage.field(e, g, w)
+    if getattr(stage, "sagittal_slot", None) is not None:
+        # prepare separates the GNM packet from the explicit millimetre drive.
+        x, cov, opacity, color = stage.field(e, g, w, sagittal=stage.net.sagittal.controls(q))
+    else:
+        x, cov, opacity, color = stage.field(e, g, w)
     W = stage.W
     K = T(k, device=W.device)
     if camera is not None and (not torch.equal(W, camera[0]) or not torch.equal(K, camera[1])):

@@ -504,11 +504,12 @@ def install(stage, bundle, *, jaw=True, material=True):
     if getattr(stage, "graph", None) is not None or hasattr(stage, "_fitted_oral"):
         raise RuntimeError("Install once on an uncaptured VolumetricStage")
     with np.load(Path(bundle), allow_pickle=False) as z:
-        if int(z["version"]) != 1:
+        version = z["version"]
+        if version.shape != () or version.dtype.kind not in "iu" or int(version) not in (1, 2, 3):
             raise ValueError("Unsupported oral package")
         params = stage.control.d
         changes = {}
-        if jaw:
+        if jaw and int(version) == 1:
             keys = ["jaw_surface"] + (["jaw_companion"] if "jaw_companion" in z else [])
             if any(k not in params or k not in z for k in keys):
                 raise ValueError("Missing calibrated jaw controls")
@@ -523,7 +524,19 @@ def install(stage, bundle, *, jaw=True, material=True):
                 ):
                     raise ValueError("Invalid jaw correction")
                 changes[k] = params[k] + correction
-        module = OralField(stage.net, z).eval() if material else None
+        if int(version) >= 2:
+            from .measured import MeasuredField
+
+            if not material:
+                raise ValueError("Measured oral packages contain no jaw correction")
+            if int(version) == 3:
+                from .opposed import OpposedField
+
+                module = OpposedField(stage.net, dict(z)).eval()
+            else:
+                module = MeasuredField(stage.net, dict(z)).eval()
+        else:
+            module = OralField(stage.net, z).eval() if material else None
     handle = stage.net.enamel_finish.register_forward_hook(module) if material else None
     params.update(changes)
     stage._fitted_oral = (module, handle)
@@ -533,6 +546,15 @@ def install(stage, bundle, *, jaw=True, material=True):
 def configure(stage):
     """Install the actor's explicit calibration once, before live acceleration and capture."""
     if "oral_field" not in stage.ctx.calibration:
+        if "oral_fold" in stage.ctx.calibration:
+            raise ValueError("The upper fold requires an opposed oral field")
         return stage
     path = stage.ctx.resolve_calibration("oral_field")
+    if "oral_fold" in stage.ctx.calibration:
+        from .fold import bind, load
+
+        fold = load(stage.A.r, stage.ctx.resolve_calibration("oral_fold"), path)
+        install(stage, path)
+        bind(stage.A, fold)
+        return stage
     return install(stage, path)

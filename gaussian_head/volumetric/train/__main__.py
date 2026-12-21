@@ -36,6 +36,10 @@ def main():
         cmd.add_argument("--out", required=True, help="New or empty private output directory")
         if key == "register":
             cmd.add_argument("--flow", type=Path, required=True, help="Rendered-to-capture flow for the input driver")
+            cmd.add_argument(
+                "--upper-rim", type=Path, metavar="RAW_JSON",
+                help="Check moving upper lip targets against GNM and the original full-head videos",
+            )
             cmd.add_argument("--steps", type=int, help="Steps per pass (360 calibrated, 280 preliminary)")
             cmd.add_argument("--render-driver", type=Path, help="Driver used to render the flow reference")
             cmd.add_argument("--preliminary", action="store_true", help="First-pass registration without actor calibration")
@@ -97,6 +101,10 @@ def main():
         if args.steps is not None and args.steps <= 0:
             parser.error("Steps must be positive")
         driver = args.render_driver or cap.driver
+        if args.upper_rim is not None:
+            from ...raw.measured_oral.upper_rim import prepare
+
+            prepare(cap, args.upper_rim, out)
         if args.preliminary:
             e, g = cap.prediction_seeds(args.prediction)
             path = register_temporal_tracks(

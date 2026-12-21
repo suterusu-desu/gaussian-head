@@ -95,6 +95,7 @@ class Renderer(QThread):
                 q = dict(q, zoom=lens)
             track = settings.tracks[k]
             raw = pose = None
+            travel = {}
             if track.tracked:
                 capture = settings.captures
                 e, g, w, intr, pose = capture.pose(track, i)
@@ -105,22 +106,26 @@ class Renderer(QThread):
                     w, intr = make_stage_cam(q["yaw"], q["pitch"], res=n, zoom=q["zoom"], device=None)
             else:
                 e, g, w, intr = s.prepare(q, n)
+                if getattr(s, "sagittal_slot", None) is not None:
+                    travel["sagittal"] = s.net.sagittal.controls(q)
             if track.blink and inspect:
                 ref = {key: v for key, v in q.items() if key not in ("blink", "blink_l", "blink_r")}
                 if (ref, n, whole) != prev:
                     e0, g0, w0, k0 = s.prepare(ref, n)
                     if not (np.array_equal(w, w0) and np.array_equal(intr, k0)):
                         raise RuntimeError("Blink reference camera changed")
-                    open_frame = s.read(s.render(e0, g0, w0, k0, n, presentation_base=None if whole else 3)).copy()
+                    open_frame = s.read(s.render(e0, g0, w0, k0, n, presentation_base=None if whole else 3,
+                                                 **travel)).copy()
                     prev = (ref, n, whole)
                 raw = open_frame
             edge = None
             if whole:
-                y, alpha = s.render(e, g, w, intr, n, torso=pose, return_alpha=True)
+                y, alpha = s.render(e, g, w, intr, n, torso=pose, return_alpha=True, **travel)
                 edge = float(torch.stack([a.amax() for a in
                                           (alpha[:4], alpha[-4:], alpha[:, :4], alpha[:, -4:])]).amax())
             else:
-                y = s.render(e, g, w, intr, n, torso=pose, presentation_base=None if locked else 3)
+                y = s.render(e, g, w, intr, n, torso=pose, presentation_base=None if locked else 3,
+                             **travel)
             request = num, k, i, q, locked, n, inspect, whole, edge
             rendered = s.read(y)
             residual = None

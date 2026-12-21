@@ -233,7 +233,11 @@ Keep `final/actor.json` as the primary result. The optional [eye and mouth calib
 
 For a completed full-head run, try the [multiview skin calibration](docs/FULL_HEAD.md#optional-multiview-skin-calibration) if turning during a smile produces streaks along the jaw. It builds a separate actor using the original photographs and checkpoint, and also refits joint jaw and smile motion and missing downward gaze diagonals. Test it with the live controls as well as registered playback.
 
+To calibrate how the head moves from a frown through an open grin, how the eyelids approach contact, and how the teeth move inside the mouth, follow [the motion and material passes](docs/FULL_HEAD.md#optional-motion-and-material-passes). The gaze pass also uses an independent diagonal eye movement recording. Each pass keeps the previous actor loadable.
+
 ## What has been reproduced
+
+**R31 motion and surface calibration.** Starting from the multiview refinement of the guided R29 build, we ran the motion and material passes through the upper lip fold, bundled the actor and replayed 2,592 full-head frames at their original sensor scale. With a fixed camera, visible hairline displacement during an isolated blink stayed below 0.01 pixel. A separate brow lift moved the same area by 2.09 pixels. These results cover a staged calibration of an existing reconstruction. The extra profile controls need their own input signals. Check the far eye, wide-eyed brow raises, the jaw-to-throat transition and the open collar from both sides. See [the capture requirements](docs/FULL_HEAD.md#record-the-core-takes) and [how to export matched poses](docs/FULL_HEAD.md#export-matched-controls-for-a-mesh-fit).
 
 **R29 guided full-head build.** A staged reconstruction used eleven complete videos, a fixed neutral guide derived from earlier work and 21 additional studies. It produced a live 728,366-Gaussian actor. The run registered 361 neutral views, 1,152 performance frames and 266 views of held poses. All 815 accepted extra training views contributed to the response fit or refinement. None of the 277 reserved extra views entered those draws. See the [R29 inputs and verification limits](docs/FULL_HEAD.md#guided-r29-run).
 

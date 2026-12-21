@@ -114,6 +114,11 @@ class LidField(nn.Module):
 
     def code(self, V: torch.Tensor) -> torch.Tensor:
         pose = V[self.vertices]
+        if hasattr(self, "blink_response"):
+            return self.blink_response(self._encode, pose)
+        return self._encode(pose)
+
+    def _encode(self, pose: torch.Tensor) -> torch.Tensor:
         d = pose - self.rest
         n = F.normalize(pose[:, 20] - pose[:, 18:20].mean(1), dim=1)
         gap = (pose[:, 9:18, 1] - pose[:, :9, 1]).mean(1, keepdim=True)
@@ -579,6 +584,12 @@ class Flow(Span):
         self.direction = F.normalize(t[:, :, 20] - t[:, :, 18:20].mean(2), dim=2)[:, :, 1]
         self.vertical = (basis[:, : self.split * 16], basis[:, self.split * 16 :])
 
+    @staticmethod
+    def pitch_support(raw, phi, delta):
+        error = (delta[:, 11:16, 1] - delta[:, 2:7, 1]).mean(1)
+        support = gate((raw - 0.27) / 0.53) * gate((abs(phi) - 0.104) / 0.132)
+        return support * gate((2.1 - abs(error)) / 1.45)
+
     def forecast(self, f, V):
         data = self.plan(f, V)
         _, _, _, _, raw = data
@@ -587,11 +598,19 @@ class Flow(Span):
         altitude = axis[:, 1]
         q = (-0.5 * ((self.direction - altitude) / 0.047).square()).softmax(0)
         obs = (self.aperture * q[:, :, None, None]).sum(0)
-        phi = abs(altitude - self.axis[:, 1])
+        phi = altitude - self.axis[:, 1]
         delta = v[:, :18] - obs[:, :18]
-        error = (delta[:, 11:16, 1] - delta[:, 2:7, 1]).mean(1)
-        support = gate((raw - 0.27) / 0.53) * gate((phi - 0.104) / 0.132)
-        support = support * gate((2.1 - abs(error)) / 1.45)
+        support = self.pitch_support(raw, phi, delta)
+        if hasattr(self, "blink_response"):
+            # A closing rim can pass in and out of the measured pitch samples,
+            # uncovering the globe mid-blink. Score the open pose and withdraw
+            # its appearance smoothly. Keep the live displacement throughout.
+            b, k, start, _ = self.blink_response.opening(v)
+            opening, _ = self.assess(start)
+            confidence = self.pitch_support(opening, phi, start[:, :18] - obs[:, :18])
+            bound = confidence * (1.0 - gate(k / 0.5))
+            active = gate((-phi - 0.08) / 0.14) * gate((0.67 - b) / 0.12)
+            support = torch.where(b > 0.0, torch.lerp(support, bound, active), support)
         displacement = (delta[self.side] * self.sheet_weight[:, :, None]).sum(1)
         response = self.interpolate(q, self.vertical)
         return data, response, displacement, support

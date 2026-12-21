@@ -58,6 +58,18 @@ def configure(stage):
         raise ValueError("Ocular calibration requires the actor's integrated optical response")
     if hasattr(stage.net, "ocular") or stage.graph is not None:
         raise ValueError("Ocular response already bound or captured")
+    with arrays(stage.ctx.calibration["ocular"]) as archive:
+        if "version" in archive and any(np.array_equal(archive["version"], v) for v in (2, 3)):
+            from .gaze import configure as configure_gaze
+
+            configure_gaze(stage, chief_ray=bool(archive["version"] == 3))
+            if "measured_brow" in stage.ctx.calibration:
+                from .brow import configure as configure_brow
+
+                configure_brow(stage)
+            return
+    if "measured_brow" in stage.ctx.calibration:
+        raise ValueError("Measured brow requires chief-ray ocular calibration")
     data = read(stage.ctx.calibration["ocular"], stage.ctx.rest_mesh)
     operator = CalibratedEyes(stage.net, data)
     if "follow" in data:

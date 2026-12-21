@@ -75,10 +75,14 @@ PRESETS = [
 
 
 def scaled(k):
+    if k.endswith("_mm"):
+        return 100
     return 10 if k in ["yaw", "pitch", "gaze_x", "gaze_y"] else 1000
 
 
 def readable(k, v):
+    if k.endswith("_mm"):
+        return f"{v:.1f} mm"
     if k == "zoom":
         return f"{v:.2f}×"
     if scaled(k) == 10:
@@ -288,6 +292,14 @@ class Studio(QMainWindow):
                 if field[0] == "smile" and "joint_effort" in self.opt.ctx.calibration:
                     self.add_control(line, ("joy", "Laugh effort", 0, 1))
                     self.faders["joy"][0].setToolTip("Add range to an open smile. Right-click to reset.")
+            if j == 2 and "sagittal" in self.opt.ctx.calibration:
+                from .sagittal import CHANNELS, LIMITS
+
+                line.addWidget(rule())
+                line.addWidget(label("CHIN AND THROAT", "Section"))
+                names = ("Chin down", "Chin back", "Throat down", "Throat back")
+                for k, name, (lo, hi) in zip(CHANNELS, names, LIMITS):
+                    self.add_control(line, (k, name, lo, hi))
             if j == 3:
                 self.whole = button("Inspect whole head", self.fit_head,
                                     "Fixed wide lens, no portrait falloff  ·  H", True)
@@ -763,6 +775,16 @@ class Studio(QMainWindow):
             self.clear()
             yield
             require(self.faders["joy"][0].value() == 0, "laugh effort reset")
+        if "sagittal" in self.opt.ctx.calibration:
+            self.open_page(2)
+            self.faders["chin_back_mm"][0].setValue(300)
+            self.faders["neck_down_mm"][0].setValue(-100)
+            yield
+            require(self.q.get("chin_back_mm") == 3. and self.q.get("neck_down_mm") == -1.,
+                    "independent chin and throat")
+            self.clear()
+            yield
+            require(self.faders["chin_back_mm"][0].value() == 0, "chin travel reset")
         self.preset("lift")
         yield
         require(self.q["brow"] == 1.0, "raised brow")

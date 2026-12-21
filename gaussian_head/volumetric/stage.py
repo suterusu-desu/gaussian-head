@@ -140,6 +140,10 @@ class VolumetricStage:
                     self.probe_slot = slice(width, width + probes.size)
                     width += probes.size
 
+        self.sagittal_slot = None
+        if "sagittal" in self.ctx.calibration:
+            self.sagittal_slot = slice(width, width + 4)
+            width += 4
         self.torso = torso
         if self.torso:
             if self.fade and not self.net.fmt.get("jaw_material", {}).get("anchor"):
@@ -157,6 +161,13 @@ class VolumetricStage:
         self.e = self.native[:383]
         self.g = self.native[383:385]
         self.W = self.native[385:401].view(4, 4)
+
+        # The measured lining verifies the entire rest layout. Do this before
+        # the silhouette changes rest data on disjoint, non-articulated sites.
+        if "oral_field" in self.ctx.calibration or "oral_fold" in self.ctx.calibration:
+            from .oral_field import configure as configure_oral
+
+            configure_oral(self)
 
         if "silhouette" in self.ctx.calibration:
             from .silhouette import configure as configure_silhouette
@@ -190,18 +201,10 @@ class VolumetricStage:
             )
         if bool(self.control.d.get("brow_family", False)):
             self.net.brow_glint = BrowGlint(self.A)
-        if "oral_field" in self.ctx.calibration:
-            from .oral_field import configure as configure_oral
-
-            configure_oral(self)
         if "corner_motion" in self.ctx.calibration:
             from .corner_motion import configure as configure_corners
 
             configure_corners(self)
-        if "ocular" in self.ctx.calibration:
-            from .ocular import configure as configure_ocular
-
-            configure_ocular(self)
         if self.joy_slot is not None:
             from .joint_effort import configure as configure_effort
 
@@ -217,8 +220,48 @@ class VolumetricStage:
             from .skin_support import SkinSupport
 
             self.net.skin_support = SkinSupport(self.A, self.ctx.resolve_calibration("skin_support"), ckpt_path)
+        if "mandible" in self.ctx.calibration:
+            from .mandible import Mandible
+
+            if not hasattr(self.net, "recovery"):
+                raise ValueError("Mandibular transport requires the final skin pass")
+            self.net.mandible = Mandible.load(
+                self.A, self.ctx.resolve_calibration("mandible"), ckpt_path, self.ctx.resolve_rest_field()
+            )
+        if "profile" in self.ctx.calibration:
+            from .anterior import Anterior
+
+            if not hasattr(self.net, "recovery"):
+                raise ValueError("Profile transport requires the final skin pass")
+            self.net.anterior = Anterior.load(
+                self.A, self.ctx.resolve_calibration("profile"), ckpt_path, self.ctx.resolve_rest_field()
+            )
+        if "throat" in self.ctx.calibration:
+            from .throat import Throat
+
+            if not hasattr(self.net, "recovery"):
+                raise ValueError("Throat calibration requires the final skin pass")
+            self.net.throat = Throat.load(
+                self.A, self.ctx.resolve_calibration("throat"), ckpt_path, self.ctx.resolve_rest_field()
+            )
+        if self.sagittal_slot is not None:
+            from .sagittal import Sagittal
+
+            if not hasattr(self.net, "mandible"):
+                raise ValueError("Sagittal drive requires a mandibular calibration")
+            self.net.sagittal = Sagittal.load(self, self.native[self.sagittal_slot], ckpt_path)
         if accelerate:
             self.deploy = install_live(self.net)
+        if "blink_response" in self.control.d:
+            from .blink_response import bind_blink_response
+
+            bind_blink_response(self)
+        if "ocular" in self.ctx.calibration:
+            from .ocular import configure as configure_ocular
+
+            configure_ocular(self)
+        elif "measured_brow" in self.ctx.calibration:
+            raise ValueError("Measured brow requires chief-ray ocular calibration")
 
         self.pixels: dict[tuple[int, ...], torch.Tensor] = {}
         if graph:
@@ -286,13 +329,22 @@ class VolumetricStage:
         torch.cuda.synchronize(device=self.device)
         self.graph = graph
 
-        for expr, yaw in [
+        checks = [
             ({}, 0),
             ({"blink_l": 1.0, "smile": 0.95, "jaw": 0.62}, 33),
             ({"jaw": 1.0, "gaze_x": 27.0, "gaze_y": -13.0}, -23),
-        ]:
+        ]
+        if bool(self.control.d.get("blink_response", False)):
+            # Rest and full contact both bypass the learned stroke correction.
+            checks.insert(1, ({"blink_l": 0.25, "blink_r": 0.45, "gaze_y": -15.0}, 42))
+        if self.sagittal_slot is not None:
+            checks.append(({}, 0))  # Also verify clearing a nonzero displacement.
+        for expr, yaw in checks:
             pose = np.array([16.0, 3.0, -2.0, 0.16, 0.28, 0.72], "f") if self.torso and yaw else None
-            self.load(*self.control(expr), make_stage_cam(yaw, 7.0, device=None)[0], pose)
+            travel = None
+            if self.sagittal_slot is not None and yaw:
+                travel = np.array([1., 3., 2., 5.] if yaw > 0 else [-1., -3., -2., -1.], "f")
+            self.load(*self.control(expr), make_stage_cam(yaw, 7.0, device=None)[0], pose, travel)
             graph.replay()
             eager = deform()
             err = [float((x - y).abs().max()) for x, y in zip(self.cached, eager)]
@@ -302,7 +354,15 @@ class VolumetricStage:
             if self.reuse:
                 assert all(torch.equal(x, y) for x, y in zip(self.cached, eager)), f"Reuse graph not bit-exact: {err}"
 
-    def load(self, e: np.ndarray, g: np.ndarray, W: np.ndarray, torso: np.ndarray | None = None) -> None:
+    def load(self, e: np.ndarray, g: np.ndarray, W: np.ndarray, torso: np.ndarray | None = None,
+             sagittal: np.ndarray | None = None) -> None:
+        drive = getattr(self, "sagittal_slot", None)
+        if drive is not None and hasattr(self.net, "sagittal"):
+            self.net.sagittal.write(self.arr[drive], sagittal)
+        elif sagittal is not None:
+            raise ValueError("This stage has no sagittal input")
+        elif drive is not None:
+            self.arr[drive] = 0.
         slot = getattr(self, "joy_slot", None)
         if slot is not None:
             # Old and OpenXR packets carry no extension. Clear stale gains.
@@ -357,20 +417,21 @@ class VolumetricStage:
         self.native.copy_(self.buf)
 
     @torch.no_grad()
-    def field(self, e: np.ndarray, g: np.ndarray, W: np.ndarray, torso: np.ndarray | None = None):
+    def field(self, e: np.ndarray, g: np.ndarray, W: np.ndarray, torso: np.ndarray | None = None,
+              sagittal: np.ndarray | None = None):
         if g.ndim == 2:
-            self.load(e, g[0], W, torso)
+            self.load(e, g[0], W, torso, sagittal)
             fld = self.net.field(self.e, T(g, device=self.device), self.W, fade=self.fade)[0]
             if self.directional:
                 self.packet = self.net.reflection.packet
             return fld
         if self.graph is not None:
-            self.load(e, g, W, torso)
+            self.load(e, g, W, torso, sagittal)
             self.graph.replay()
             if self.directional:
                 self.packet = self.cached[4:7]
             return self.cached[:4]
-        self.load(e, g, W, torso)
+        self.load(e, g, W, torso, sagittal)
         fld = self.net.field(self.e, self.g, self.W, fade=self.fade)[0]
         if self.directional:
             self.packet = self.net.reflection.packet
@@ -392,8 +453,9 @@ class VolumetricStage:
         torso: np.ndarray | None = None,
         presentation_base: int | None = None,
         return_alpha: bool = False,
+        sagittal: np.ndarray | None = None,
     ):
-        x, cov, o, c = self.field(e, g, W, torso=torso)
+        x, cov, o, c = self.field(e, g, W, torso=torso, sagittal=sagittal)
         if presentation_base is not None and presentation_base > 0:
             c, o = portrait(x, self.W, self.A.bg, c, o, presentation_base)
         labels = self.A.tags if tag else extras
@@ -407,12 +469,19 @@ class VolumetricStage:
         yaw = v.pop("yaw", 0.0)
         pitch = v.pop("pitch", 0.0)
         f = v.pop("zoom", zoom)
+        if getattr(self, "sagittal_slot", None) is not None:
+            from .sagittal import CHANNELS
+
+            for key in CHANNELS:
+                v.pop(key, None)
         e, g = self.control.openxr(v) if xr else self.control(v)
         W, K = make_stage_cam(yaw, pitch, res=n, zoom=f, device=None)
         return e, g, W, K
 
     def draw(self, q: dict[str, Any], n: int = 800, zoom: float = 1.0, xr: bool = False):
         e, g, W, K = self.prepare(q, n, zoom, xr)
+        if getattr(self, "sagittal_slot", None) is not None:
+            return self.render(e, g, W, K, n, sagittal=self.net.sagittal.controls(q))
         return self.render(e, g, W, K, n)
 
     def read(self, rgb: torch.Tensor) -> np.ndarray:
