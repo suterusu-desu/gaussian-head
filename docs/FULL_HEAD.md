@@ -231,6 +231,38 @@ if ($LASTEXITCODE) { throw "Strand radiance calibration failed" }
 
 This writes a separate actor, visibility archive and fit receipt. The step computes a conservative upper bound for the directional color in each spherical harmonic band. For large increases beyond both the shader's white range and the old opacity-weighted bound, it moves the color coefficients back toward the measured rest field. It preserves every center, scale, orientation and opacity. Some fine hairs can darken against the original pale plate. Review motion through the original problem angles and check the whole silhouette against the source. If the comparison favors this version, set `$current = "$run\strand\actor.json"`.
 
+### Measure brow, lid and cheek motion
+
+Use this optional pass when raising the brows makes the eyes cloudy or moves the mouth, or when a frown misses the compression above the nose. It adds a response for the live controls to a finished full-head actor with integrated eyes. Finish the other calibration passes first. A verified bundle also works. Keep the original run's `capture` directory with `scene.npz` and `neutral.npy`. The fit checks their identity.
+
+Record a **separate** full-head performance with the same identity, light, lens, scale and pale background as a calibrated frontal view. Keep the crown, loose hairs, both ears and complete neck cut inside the 720 × 720 sensor throughout. Pull hair away from the brows if needed. Keep the head and jaw still and look straight ahead. Record 3–24 seconds at 24 fps.
+
+1. Hold neutral for at least 12 frames. Raise both brows and widen the eyes naturally.
+2. Hold the lift for at least 16 frames. Relax and draw the brows down and together with a slight squint.
+3. Hold the frown for at least 16 frames. End with at least 12 neutral frames. Keep blinks out of both measured holds.
+
+Here `$pred`, `$py`, `$gh`, `$work` and `$run` come from [setup](../README.md#2-set-up-the-two-python-environments). `$current` points to the selected actor and `$registered` to the original `capture.json`. Set the focal length in pixels for this recording. We used an estimate from a companion orbit at the same framing. The example uses our 288-frame take and zero-based intervals with the stop excluded. Inspect your own clip and change these values. Never use a crop of a larger frame without solving a new camera.
+
+```powershell
+$clip = "$work\brows.mp4"
+$tracks = "$run\brows.npz"
+$variant = "$run\upper"
+& $pred -m gaussian_head.raw.upper_motion track --clip $clip --capture "$run\capture" `
+    --tracks $tracks --threads 5
+if ($LASTEXITCODE) { throw "Brow tracking failed" }
+& $py -m gaussian_head.raw.upper_motion fit --actor $current --clip $clip `
+    --capture "$run\capture" --tracks $tracks --focal 3092 `
+    --lift 48 98 --press 151 205 --out $variant
+if ($LASTEXITCODE) { throw "Upper-face calibration failed" }
+& $gh volumetric-studio "$variant\actor.json" --tracks $registered --whole-head
+```
+
+Both stages run on CPU. Tracking uses the prediction environment's ViT-Large landmark model with one refinement. Choose a fresh tracking file. Reuse it for new hold intervals on the same take and neutral. Always fit to a fresh directory from the actor **before** this pass. Keep the source actor and its assets. The fit writes a new `actor.json`, `upper-motion.npz` and `fit.json` with the fitted lens, held intervals, motion checks and source hashes. If the actor was sealed, the pass also copies and verifies its data files.
+
+The solve separates small camera movements from skin trajectories. It estimates displacement in millimetres, rotation of the lid margins about the eyes, and repeatable changes in brightness. During playback the measured response moves Gaussian centres, their covariance and the corresponding cage tissue. Blink contact fades the added lid rotation. The upper controls work through the live semantic and OpenXR controllers. An existing raw 383-coefficient performance still follows its original path.
+
+Test live `brow` from −1 to 1, `wide`, `squint`, asymmetric brow and wink, high gaze and blink during a lift. Watch the full head at normal speed and check fixed-camera rest, midpoint, peak and release at frontal and oblique angles. Look for changing iris clarity, double creases, bright bands at the hairline, new mouth movement and contact failure. Check neutral playback separately. If the new result holds up, set `$current = "$variant\actor.json"` before exporting poses.
+
 ## Export matched controls for a mesh fit
 
 An actor can translate the same OpenXR command into a different motion than a generic rig. For example, an actor may have a measured correction for lip lift when the jaw is open. To compare equivalent poses, use the coefficients it actually applied. A separate test with the original channel values checks whether the two controllers behave alike.
@@ -257,11 +289,12 @@ Read `manifest.json` for the ordered filenames, controls and hashes. Open each n
 | Array | Use |
 | --- | --- |
 | `pose` | Full viewer packet. Keep all channels when replaying this actor. |
-| `pca`, `gaze` | 383 registered expression coefficients and separate yaw/pitch in degrees. Gaze may be one pair per eye. Use the actor’s joint convention and convert gaze into the rig’s joint frames. |
+| `pca`, `gaze` | 383 requested expression coefficients and separate yaw/pitch in degrees. Gaze may be one pair per eye. Use the actor’s joint convention and convert gaze into the rig’s joint frames. |
+| `carrier_pca`, `upper_controls` | Present on actors with measured upper motion. The first array contains the 383 coefficients evaluated by GNM. The second holds left and right brow, widening and blink, in that order. The measured response replaces part of the requested expression. |
 | `vertices`, `motion` | Evaluated 17,821-vertex GNM cage and its difference from the exported neutral, in the actor’s millimetre frame. |
 | `W` | World-to-camera transform used during evaluation. |
 
-Keep expression coefficients, eye rotations and calibrated control corrections separate. If a downstream rig already applies PCA, compare its resulting motion to `motion` before solving any residual. Adding the entire motion a second time will exaggerate expression. Some corrections affect only the Gaussians. The cage alone cannot reproduce the visible surface. Compare full-head projections and check contacts through intermediate poses and reversals. Only the new corresponding level-two neutral goes back into `surface_guide`.
+Keep expression coefficients, eye rotations and calibrated control corrections separate. To match the underlying GNM drive, use `carrier_pca` when available and `pca` otherwise. To match the final cage, compare the downstream rig’s neutral-relative displacement to `motion` and solve only the remaining difference. Adding the entire motion a second time will exaggerate expression. Some corrections affect only the Gaussians. The cage alone cannot reproduce the visible surface. Compare full-head projections and check contacts through intermediate poses and reversals. Only the new corresponding level-two neutral goes back into `surface_guide`.
 
 ### Measure depth along the viewing ray
 

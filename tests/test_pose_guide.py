@@ -46,6 +46,32 @@ class Stage:
         return None, None, None, self.buffer
 
 
+def test_guide_distinguishes_requested_pca_from_measured_upper_motion(tmp_path):
+    class Measured(Stage):
+        upper_slot = slice(614, 620)
+
+        def control(self, values):
+            request = np.zeros(383, "f")
+            request[5] = values.get("brow", 0.0)
+            packet = np.r_[request, np.zeros(596, "f"), [request[5]] * 2, np.zeros(4, "f")]
+            return packet, np.zeros(2, "f")
+
+        def load(self, e, g, W):
+            super().load(e[383:-6], g, W)
+            self.e = self.e[:383]
+            self.signal = e[-6:]
+
+        def field(self, e, g, W, *, fade):
+            self.buffer[0, 0] = 1.0 + 2.0 * float(self.signal[0])
+            return None, None, None, self.buffer
+
+    _write(Measured(), [REST, {"name": "lift", "actor": {"brow": 0.5}}], tmp_path, {})
+    with np.load(tmp_path / "0001.npz", allow_pickle=False) as f:
+        assert f["pca"][5] == 0.5 and f["carrier_pca"][5] == 0.0
+        np.testing.assert_array_equal(f["upper_controls"], [0.5, 0.5, 0, 0, 0, 0])
+        assert f["motion"][0, 0] == 1.0
+
+
 def test_guide_preserves_extra_channels_separate_eyes_and_neutral(tmp_path):
     rows = [REST, {"name": "bite", "actor": {"jaw": 0.5, "press": 1.}},
             {"name": "other", "openxr": {"jaw_drop": 1.}}]

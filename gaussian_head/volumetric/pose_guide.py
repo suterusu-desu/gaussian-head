@@ -73,8 +73,17 @@ def _write(stage, rows, out, sources):
                 raise ValueError("The first control did not give a neutral packet")
             rest = vertices
         path = out / f"{index:04}.npz"
+        extra = {}
+        if getattr(stage, "upper_slot", None) is not None:
+            # The requested expression and the expression delivered to GNM
+            # differ when measured material motion replaces part of the solve.
+            # Export both for fitting vs. replay, without changing old guides.
+            actual = stage.e.detach().cpu().numpy().copy()
+            if pose.size < 383 * 2 + 6 or not np.array_equal(actual, pose[383:766]):
+                raise ValueError("The upper-face carrier does not match the evaluated rig")
+            extra.update(carrier_pca=actual, upper_controls=pose[-6:])
         np.savez(path, pose=pose, pca=pose[:383], gaze=gaze, W=camera,
-                 vertices=vertices, motion=vertices - rest)
+                 vertices=vertices, motion=vertices - rest, **extra)
         record.append({**row, "file": path.name, "sha256": file_sha256(path)})
     manifest = {
         "schema": 1,

@@ -144,6 +144,10 @@ class VolumetricStage:
         if "sagittal" in self.ctx.calibration:
             self.sagittal_slot = slice(width, width + 4)
             width += 4
+        self.upper_slot = None
+        if "upper_motion" in self.ctx.calibration:
+            self.upper_slot = slice(width, width + 6)
+            width += 6
         self.torso = torso
         if self.torso:
             if self.fade and not self.net.fmt.get("jaw_material", {}).get("anchor"):
@@ -262,6 +266,10 @@ class VolumetricStage:
             configure_ocular(self)
         elif "measured_brow" in self.ctx.calibration:
             raise ValueError("Measured brow requires chief-ray ocular calibration")
+        if self.upper_slot is not None:
+            from .upper_motion import configure as configure_upper
+
+            configure_upper(self, self.native[self.upper_slot])
 
         self.pixels: dict[tuple[int, ...], torch.Tensor] = {}
         if graph:
@@ -337,7 +345,10 @@ class VolumetricStage:
         if bool(self.control.d.get("blink_response", False)):
             # Rest and full contact both bypass the learned stroke correction.
             checks.insert(1, ({"blink_l": 0.25, "blink_r": 0.45, "gaze_y": -15.0}, 42))
-        if self.sagittal_slot is not None:
+        if self.upper_slot is not None:
+            checks += [({"brow_l": 1., "brow_r": -.85, "wide_l": .64, "blink_r": .6}, -47),
+                       ({"brow": -1., "squint": .82, "gaze_y": -9.}, 36)]
+        if self.sagittal_slot is not None or self.upper_slot is not None:
             checks.append(({}, 0))  # Also verify clearing a nonzero displacement.
         for expr, yaw in checks:
             pose = np.array([16.0, 3.0, -2.0, 0.16, 0.28, 0.72], "f") if self.torso and yaw else None
@@ -356,6 +367,12 @@ class VolumetricStage:
 
     def load(self, e: np.ndarray, g: np.ndarray, W: np.ndarray, torso: np.ndarray | None = None,
              sagittal: np.ndarray | None = None) -> None:
+        upper = getattr(self, "upper_slot", None)
+        if upper is not None:
+            if hasattr(self.net, "upper_motion"):
+                e = self.control.unpack(e, self.arr[upper])
+            else:
+                self.arr[upper] = 0.
         drive = getattr(self, "sagittal_slot", None)
         if drive is not None and hasattr(self.net, "sagittal"):
             self.net.sagittal.write(self.arr[drive], sagittal)

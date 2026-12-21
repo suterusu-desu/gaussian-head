@@ -771,6 +771,8 @@ class Dental(Articulate):
             state = (x, cov, o, c)
         if hasattr(self, "joint_effort"):
             state = self.joint_effort(state)
+        if hasattr(self, "upper_motion"):
+            state, V = self.upper_motion(state, V)
         return state, reg, code, V, lo
 
     def edge_control(self, init=None):
