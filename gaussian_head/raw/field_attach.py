@@ -218,7 +218,7 @@ def make_field(rig,cloud,W,K,frames,captures, *, shell=None, skin_observations=N
         neck_weights=rig.W_lbs_np[0], skin_observations=skin_observations)
 
 
-def run_attach(ctx,scene,neutral,out,captures=None, *, guided_surface=False):
+def run_attach(ctx,scene,neutral,out,captures=None, *, guided_surface=False, surface_contact=False):
     out=Path(out)
     path=out/'field.npz'
     if path.exists():
@@ -239,5 +239,7 @@ def run_attach(ctx,scene,neutral,out,captures=None, *, guided_surface=False):
         observations = _cameras(scene)[2]
     field=make_field(rig,cloud,W,K,frames,captures or Path(scene).parent,shell=shell,
                      skin_observations=observations)
+    if surface_contact:
+        field["surface_contact"] = np.array(True)
     write_npz(path,**field)
     print('Attached',len(field['x']),'mobile',int(field['count']),'skin',int(field['skin']),flush=True)

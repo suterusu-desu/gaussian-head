@@ -1,5 +1,6 @@
 """Fit a calibrated, expression-dependent parent for volumetric rest training."""
 from __future__ import annotations
+import json
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -450,7 +451,7 @@ def train_binding(model,bank,total_steps):
                   f'N={len(model.binding)} elapsed={time.time()-t_start:.1f}s', flush=True)
 
 
-def train_expression(model,bank,total_steps):
+def train_expression(model,bank,total_steps,additional=None):
     """Learn constrained regional residuals on the completed parent topology."""
     rig=model.rig
     dev=rig.device
@@ -508,6 +509,9 @@ def train_expression(model,bank,total_steps):
             sp += l_p.item() * 0.25
             sr += l_r.item() * 0.25
 
+        if additional is not None:
+            additional.accumulate(model, step, deltas=deltas)
+
         with torch.no_grad():
             for p_arr in (model.mu_local, model.log_s_local, model.q_local, model.op_logit, model.sh0, model.shN):
                 if p_arr.grad is not None:
@@ -528,7 +532,7 @@ def train_expression(model,bank,total_steps):
     return deltas
 
 def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False,binding_only=False,
-               predicted=False,volumetric=False,closure=False):
+               predicted=False,volumetric=False,closure=False,supplement_root=None):
     if binding_only and resume:
         raise ValueError("Cannot resume and stop at the same binding checkpoint")
     stage1=1600 if stage1 is None else stage1
@@ -541,10 +545,19 @@ def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False
         raise ValueError("Invalid pose or training schedule")
     torch.manual_seed(12001)
     ensure_gsplat(ctx.gsplat_cuda_dir)
-    field=out/'field.npz'
+    field=(out / 'field.npz').resolve()
     rig=FittingRig(replace(ctx,rest_mesh=field))
     bank=DatasetBank(Path(captures),predicted=predicted,closure=closure)
     bank.bind_closure(rig)
+    additional = None
+    if supplement_root is not None and not binding_only:
+        from ..volumetric.train.supplemental import AdditionalViews
+
+        if not volumetric:
+            raise ValueError("Parent supplemental cameras require volume rendering")
+        if Path(captures).resolve() != Path(supplement_root).resolve() / "capture":
+            raise ValueError("Wrong primary capture folder for parent supplement")
+        additional = AdditionalViews(supplement_root, None, rig.ctx, 12002)
     with np.load(field) as arrays:
         model=SurfHeadAvatar(rig,arrays,volumetric=volumetric)
     if resume:
@@ -557,5 +570,9 @@ def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False
             return
     model.rebuild_index_buffers()
     align_poses(model,bank,(align+1)//2,polish=True)
-    deltas=train_expression(model,bank,stage2)
+    deltas=train_expression(model,bank,stage2,additional)
+    if additional is not None:
+        report = {}
+        additional.report(report)
+        (out / "parent-supplement.json").write_text(json.dumps(report), encoding="utf-8")
     _save(second,model,bank,deltas)

@@ -8,6 +8,7 @@ only. It never seeds the cameras, expressions or gaze used for training.
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
@@ -96,7 +97,7 @@ def evidence(rig, folder, shape):
 
 def refine(data, seed):
     """Alternate robust camera registration and regularized updates on admitted rows only."""
-    limits = np.repeat([3.5, 12.0, 3.5], [350, 32, 1])
+    limits = np.repeat([FACE_LIMIT, 12.0, 3.5], [350, 32, 1])
     seed = seed.astype(float).clip(-limits, limits)
     e = seed.copy()
     for step in range(7):
@@ -117,7 +118,7 @@ def fit_bite(data, W, e):
     Re-solve over the other lower-face modes with saturated increments locked.
     Keep the camera, upper expression, tongue and individual bounds unchanged.
     """
-    limits = 3.5
+    limits = FACE_LIMIT
     lower = slice(200, 350)
     if (np.abs(e[lower]) < limits - .01).all():
         return e
@@ -195,7 +196,7 @@ def check_arc(folder, result):
     return deviation
 
 
-def motion(data, prior, frames, count, workers):
+def motion(data, prior, frames, count, workers, hold_frames=None):
     # The clips are independent performances. Neither their frame numbers nor
     # the expression speed in any other camera can define this camera's pose.
     def one(i):
@@ -209,7 +210,7 @@ def motion(data, prior, frames, count, workers):
     yaw, elev = angles(W)
     errors = data.errors(W, e)
     good = usable(yaw, elev, errors)
-    window = motion_hold(frames, count)
+    window = motion_hold(frames, count, hold_frames)
     train, hold = good & ~window, good & window
     if train.sum() < 16 or hold.sum() < 2:
         raise ValueError("Insufficient independent motion coverage")
@@ -278,7 +279,7 @@ def solve(rig, folder, clip, workers, margins_fit):
         result = orbit(data, keys, prior)
         result["arc_error_degrees"] = check_arc(folder, result)
     else:
-        result = motion(data, prior, frames, clip["frames"], workers)
+        result = motion(data, prior, frames, clip["frames"], workers, clip.get("hold_frames"))
     train, hold = result["train"], result["hold"]
     lm = np.load(folder / "glr.npz")["lm"]
     widths = margins_fit.widths(lm, data.xy, result["yaw"])

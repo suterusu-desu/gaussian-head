@@ -28,6 +28,8 @@ def main(argv=None):
     cloud.add_argument("--background", type=float, default=0.802)
     attach.add_argument("--captures", type=Path, help="Calibrated stereo fits and mattes beside scene.npz by default")
     attach.add_argument("--guided-surface", action="store_true", help="Preserve the registered neutral surface")
+    attach.add_argument("--surface-contact", action="store_true", help="Store posed lining and globe contact mode")
+    parent.add_argument("--supplement-root", type=Path)
     parent.add_argument("captures", type=Path)
     parent.add_argument("--align", type=int, default=400)
     parent.add_argument("--stage1", type=int)
@@ -48,13 +50,15 @@ def main(argv=None):
     elif args.mode == "attach":
         from .field_attach import run_attach
 
-        run_attach(ctx, args.scene, args.neutral, args.out, args.captures, guided_surface=args.guided_surface)
+        run_attach(ctx, args.scene, args.neutral, args.out, args.captures, guided_surface=args.guided_surface,
+                   surface_contact=args.surface_contact)
     else:
         from .field_train import run_parent
 
         run_parent(ctx, args.captures, args.out, align=args.align, stage1=args.stage1,
                    stage2=args.stage2, resume=args.resume, binding_only=args.binding_only,
-                   predicted=args.predicted, volumetric=args.volume, closure=args.measured_closure)
+                   predicted=args.predicted, volumetric=args.volume, closure=args.measured_closure,
+                   supplement_root=args.supplement_root)
 
 
 if __name__ == "__main__":

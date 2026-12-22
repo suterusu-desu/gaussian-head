@@ -1,4 +1,5 @@
 """Trainable regional expression residuals for a fixed parent topology."""
+from gaussian_head.limits import FACE_LIMIT
 import torch
 import torch.nn as nn
 import numpy as np
@@ -122,9 +123,9 @@ class BlockDiagonalDeltas(nn.Module):
 
     def evaluate(self, expr: torch.Tensor, N: int):
         """Return per-splat (d_mu, d_rot, d_log_s, d_rgb_dc) + L2/smoothness penalty. Gaze is NOT an argument!"""
-        # Match gnm_rig.py bounds exactly: [-3.5, 3.5] for face, [-14, 14] for tongue [350:382]
+        # Use the same facial bound as the geometry rig and deployed charts.
         e = torch.cat([
-            expr[:350].clamp(-3.5, 3.5),
+            expr[:350].clamp(-FACE_LIMIT, FACE_LIMIT),
             expr[350:382].clamp(-14.0, 14.0),
             expr[382:].clamp(-3.5, 3.5),
         ], dim=0)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 from pathlib import Path
 
 import numpy as np
@@ -222,8 +223,11 @@ class OfficialGNMRig:
                 if name in d.files:
                     self.G[name] = d[name] > 0.5
 
+        self.contact = None
+        contact = False
         if ctx.rest_mesh is not None and ctx.rest_mesh.is_file():
             with np.load(ctx.rest_mesh, allow_pickle=False) as rm:
+                contact = bool(rm.get("surface_contact", False))
                 self.V_rest_np = rm["rest"].astype(np.float32)
         else:
             self.V_rest_np = s["v"].astype(np.float32)
@@ -306,6 +310,13 @@ class OfficialGNMRig:
         self.R_c = torch.stack([c1, c2, n_c], dim=-1)
 
         self._build_dental_arch_barrier()
+        if contact:
+            from .tissue_contact import SurfaceContact
+            # Registration and material playback already use this cage. Match
+            # them while learning the parent so a blink cannot train scalp motion.
+            self.B_exp = upper_basis(self, ctx.resolve_subject())
+            self.B_exp_np = self.B_exp.reshape(383, -1, 3).cpu().numpy()
+            self.contact = SurfaceContact(self.V_rest, self.F_np, self.G)
 
     def _build_dental_arch_barrier(self) -> None:
         G, V0, F_np = self.G, self.V_rest_np, self.F_np
@@ -538,11 +549,11 @@ class OfficialGNMRig:
             ec = openxr_68 * self.openxr_eye_close_mask
             rest = openxr_68 * (1.0 - self.openxr_eye_close_mask)
             e_oxr = self.openxr_to_expr(rest)
-            e_cl = torch.cat([e_oxr[:350].clamp(-3.5, 3.5), e_oxr[350:382].clamp(-14.0, 14.0), e_oxr[382:].clamp(-3.5, 3.5)], dim=0)
+            e_cl = torch.cat([e_oxr[:350].clamp(-FACE_LIMIT, FACE_LIMIT), e_oxr[350:382].clamp(-14.0, 14.0), e_oxr[382:].clamp(-3.5, 3.5)], dim=0)
             V_bind = self.V_rest + (e_cl @ self.B_exp).view(-1, 3) + (ec @ self.openxr_basis_cap).view(-1, 3)
             V_bind = self.slide_lips_over_dental_arch(V_bind)
         else:
-            e = torch.cat([expr[:350].clamp(-3.5, 3.5), expr[350:382].clamp(-14.0, 14.0), expr[382:].clamp(-3.5, 3.5)], dim=0)
+            e = torch.cat([expr[:350].clamp(-FACE_LIMIT, FACE_LIMIT), expr[350:382].clamp(-14.0, 14.0), expr[382:].clamp(-3.5, 3.5)], dim=0)
             V_bind = self.V_rest + (e @ self.B_exp).view(-1, 3)
 
         if joint_rot is None:
@@ -588,6 +599,10 @@ class OfficialGNMRig:
                 delta_lid = delta_lid.index_add(0, idx, chk_dir * push[:, None])
             V_world = V_world + delta_lid
 
+        if self.contact is not None:
+            V_world = self.contact.tuck(V_world)
+            if slide_lids:
+                V_world = self.contact.globe(V_world, R_world[1, :, 2])
         return V_world, t_world, R_world
 
 
@@ -674,7 +689,7 @@ class BlockDiagonalDeltas(nn.Module):
 
     def evaluate(self, expr: torch.Tensor, N: int):
         e = torch.cat(
-            [expr[:350].clamp(-3.5, 3.5), expr[350:382].clamp(-14.0, 14.0), expr[382:].clamp(-3.5, 3.5)],
+            [expr[:350].clamp(-FACE_LIMIT, FACE_LIMIT), expr[350:382].clamp(-14.0, 14.0), expr[382:].clamp(-3.5, 3.5)],
             dim=0,
         )
         dev = e.device
@@ -821,7 +836,7 @@ class BoundedDetail:
         self.w = cage_weight(rest_positions(m))[:, None]
 
     def deploy(self, e: torch.Tensor, n: int):
-        e = torch.cat((e[:350].clamp(-3.5, 3.5), e[350:382].clamp(-14.0, 14.0), e[382:].clamp(-3.5, 3.5)))
+        e = torch.cat((e[:350].clamp(-FACE_LIMIT, FACE_LIMIT), e[350:382].clamp(-14.0, 14.0), e[382:].clamp(-3.5, 3.5)))
         full = e.new_zeros((n, 11))
         for j, _, _, sl, _ in self.d.specs:
             idx = getattr(self.d, f"idx_{j}")

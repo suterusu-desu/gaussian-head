@@ -62,7 +62,78 @@ Run the [ordinary reconstruction](../README.md#4-reconstruct-the-actor) from the
 
 Check `supplement/manifest.json` for train, held and rejected counts. Each clip's `registration.npz` maps the sampled rows back to the original frame numbers in `f`. Keep the original files and their paths intact. The subject, rest geometry, source, registrations and RGB are verified on reuse. A different guide, camera set or source needs a new run.
 
-`response` and `refine` draw additional exposures with their own calibrated cameras and sensor size. Their losses train the same moving field as the core takes. The extra observations carry facial detail, with lower influence from uncertain features and no direct supervision of alternate hairstyles. `response/fit.json` and `refined/fit.json` record the clip and native frame for each additional gradient. A registration count alone does not establish that any gradients were applied.
+### Expression studies
+
+For a motion clip, set `"hold_frames": [96, 114]` to reserve original frames 96 through 113 on a repeat or return. Without a window, frames from 60% to 75% of the clip are reserved. Orbit studies always reserve camera angles. To admit an isolated fine strand at either side of an otherwise complete frame, set `"face_only": true` on that study. The crown, bottom and main silhouette must still clear the sensor. Primary footage keeps its strict checks.
+
+An optional file beside `clips.json` named `clips.supervision.json` can identify rare actions and mark damaged exposures. Hash the finished manifest with SHA-256, including whitespace. Ranges are zero-based and exclude the end frame. For the example above, choose a window outside the reserved portion.
+
+```json
+{
+  "manifest_sha256": "<lowercase SHA-256 of clips.json>",
+  "clips": {
+    "release": {
+      "wink": [[12, 36]],
+      "soft_skin": [[14, 19]],
+      "exclude_oral": [[40, 48]]
+    }
+  }
+}
+```
+
+`soft_skin` uses a low-pass mouth region for shape. `exclude_oral` removes the dilated inner-lip polygon before computing color or local contrast. Other names identify actions. Each action must contain admitted training frames. Every sampling cycle includes one draw per clip and three extra draws per labeled action per clip. Labels can overlap, so action counts need not sum to total draws.
+
+The expression pass of `parent` draws an additional calibrated view every second step at weight 0.18 alongside four primary renders. With action labels, `response` and `refine` use one every third step at weight 0.68. Unlabeled response and refinement use one every sixth step at weight 0.55. These views supervise the interior face only. Inspect `supplement_frames` and `supplement_counts` in `field/parent-supplement.json`, `response/fit.json` and `refined/fit.json`. Counts measure actual backward passes within the specified ranges. Review the poses and held views in motion too.
+
+A fresh attachment with studies enables lining and eyelid contact in the field for both training and playback. Rebuild from attachment when adopting this contact mode. The raw facial coefficients 0 through 349 can reach ±7. The tongue, pupil and calibrated slider controls keep their own limits.
+
+### Testing transfer to unseen expressions
+
+Reserve every clip containing the target action before fitting the expression parent. Include mixed takes, repeats and alternate angles in the exclusion list. Frame-level holds measure a different question. A fresh run can reuse a matching neutral binding only if its construction was independent of the excluded clips. Rebuild expression fitting, response, density and refinement from there. Verify every logged study draw against the split.
+
+Fit [the direct adapter](performance-controls.md#drive-a-head-from-another-performers-gnm-fit) only on the allowed observations. For two versions of the same subject and rest geometry, replay the same mapped external poses on both. Render the full sensor and fixed views at 0°, ±35° and ±55°. Check native held poses separately with their registered gaze and cameras. Score only actual fits and label any interpolated motion. An actor that trained on the excluded clips is a useful visual reference. Comparing it against an actor trained without them cannot isolate a change to the trainer.
+
+### Shared skin at refine
+
+Use an empty destination beside a completed density stage. The default path stays unchanged.
+
+```powershell
+& $py -m gaussian_head.volumetric.train refine "$run/actor.json" "$run/registered.json" --parent "$run/response/response.pt" --dense-dir "$run/dense" --supplement-root "$run" --shared-skin --out "$run/shared-refined"
+if ($LASTEXITCODE) { throw "Refine failed" }
+```
+
+This research checkpoint ends at refine. Load it with the matching dense rest field. The 1.55 mm map blends 36 training poses per region, bounds view-dependent skin color and suppresses independent skin scale and opacity changes. A novel upper/lower pose combination gets a high-frequency penalty every sixth step. Inspect `shared_skin` in `fit.json`. Version 2 feathers the learned offset toward zero behind the jaw and near the ears. It rejects pale, rigid, sheet-like cheek outliers and checks the depth of buried gum and lining footprints against the posed lower face when the actor has GNM surface contact enabled. Version 1 checkpoints retain their original playback. These anatomical bounds assume a head in the GNM millimetre frame. Watch for missing folds around the nose and lips, mouth lining visible through the cheek and a softened snarl. Keep downstream appearance and accelerated deployment on the standard path until separately qualified.
+
+To evaluate the optional GNM crown shell, first check snarl closure with the original teeth. Use an actor with version 2 skin, GNM contact and 16 separate teeth per arch. The following example assumes `ctx` points to the refined checkpoint and matching dense rest field. Use the same fitted expression, gaze and cameras for both fields.
+
+```python
+import torch
+from gaussian_head.volumetric.crown_shell import CrownShell
+from gaussian_head.volumetric.loader import restore_volumetric_model
+
+with torch.no_grad():
+    net = restore_volumetric_model(ctx).eval()
+    crowns = CrownShell(net).eval()
+    crowns.load_state_dict(torch.load("crowns.pt", weights_only=True, map_location="cpu"))
+    field, _, _, vertices, _ = net.field(e, g, W, fade=False)
+    combined = crowns(field, vertices, W)
+    rgb = net.raster(combined, W, K, 800)[0]
+```
+
+`crowns.pt` holds a separate subject calibration. The repository does not ship these weights or generate them in refine. The shell derives its geometry from the fitted GNM teeth. It excludes tucked gum roots from the lower arch motion estimate. Review clenching, wide opening and both twist directions with the original mouth as a control. Deploying this optional layer requires a renderer that accepts additional splats.
+
+### Optional dental and chin studies during appearance
+
+For a run with labeled open, snarl and twist studies, export clean training observations from the registered source after refine. Complete torso registration and the capture manifest before starting appearance. Choose a fresh output directory.
+
+```powershell
+& $py -m gaussian_head.volumetric.train.appearance_views "$run" "$run/appearance-views"
+if ($LASTEXITCODE) { throw "Study export failed" }
+& $py -m gaussian_head.raw.appearance "$run/actor.json" "$run/capture.json" --rest "$run/dense/rest.pt" --parent "$run/refined/response.pt" --views "$run/appearance-views" --out "$run/finish"
+if ($LASTEXITCODE) { throw "Appearance fit failed" }
+```
+
+The opt-in bundle excludes held frames, damaged skin and broken oral intervals. Every fourth dental or jaw step uses one additional full sensor observation. Its loss is confined to the measured aperture with more weight above the projected bite, or to skin below the lower lip. Inspect the two `appearance-views.json` logs and compare held Muse views at native framing. Compare [direct performance](performance-controls.md#drive-a-head-from-another-performers-gnm-fit) against the same drive at refine before choosing an actor.
 
 ## Guided R29 run
 

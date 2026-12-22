@@ -65,7 +65,7 @@ def test_bounded_opening_redistributes_clipped_increment_within_lower_face():
     data.basis[200:202, 75:, 1] = 2
     data.basis[350, 75:, 1] = 3
     e = np.zeros(383)
-    e[200] = 3.5
+    e[200] = 7.0
     truth = e.copy()
     truth[201] = 1
     data.xy = project(W, data.points(truth), data.K)
@@ -77,15 +77,15 @@ def test_bounded_opening_redistributes_clipped_increment_within_lower_face():
 
 def test_motion_uses_bounded_fit_when_the_main_jaw_mode_saturates():
     frames = np.arange(0, 120, 4)
-    data, W = fixture(np.zeros(len(frames)), np.full(len(frames), 4.0))
+    data, W = fixture(np.zeros(len(frames)), np.full(len(frames), 7.5))
     data.basis[200] = data.basis[0]
     data.basis[201] = data.basis[0] / 2
     data.basis[0] = 0
     prior = np.zeros((len(frames), 383))
-    prior[:, 200] = 3.5
+    prior[:, 200] = 7.0
     result = motion(data, prior, frames, 120, 1)
     np.testing.assert_allclose(result["W"], W, atol=1e-4)
-    np.testing.assert_allclose(result["e"][:, 200], 3.5)
+    np.testing.assert_allclose(result["e"][:, 200], 7.0)
     assert (result["e"][:, 201] > .9).all()
     assert (result["lip_score"] < .1).all()
 
@@ -251,11 +251,11 @@ def test_bounded_contact_reassigns_motion_when_one_control_saturates():
     from gaussian_head.raw.supplement_margin import robust_step
 
     # An unconstrained step followed by clipping would lose half the travel.
-    seed = np.array([3.49, 0.0])
+    seed = np.array([6.99, 0.0])
     terms = [(np.array([[1., 1.]]), np.array([1.]), np.ones(1))]
     gap = [(np.zeros((1, 2)), np.ones(1))]
     update = robust_step(.001 * np.eye(2), terms, gap, seed)
-    assert np.max(np.abs(seed + update)) <= 3.5
+    assert np.max(np.abs(seed + update)) <= 7.0
     assert update[1] > .97
     assert update.sum() == pytest.approx(1., abs=.003)
 

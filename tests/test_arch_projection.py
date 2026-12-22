@@ -48,7 +48,7 @@ def test_division_tracks_exposed_arch_excludes_rear_crown_and_follows_jaw():
     np.testing.assert_array_equal(opened, projector.boundary(rows, 0))
     rows["e"][0, 201] = 99.
     saturated = projector.boundary(rows, 0)
-    np.testing.assert_allclose(saturated[50:70] - mid[50:70], .5 * 3.5 * 5 * 100 / 104)
+    np.testing.assert_allclose(saturated[50:70] - mid[50:70], .5 * 7.0 * 5 * 100 / 104)
     rows["xy"][0, 14] = rows["xy"][0, 13]
     assert projector.boundary(rows, 0) is None
 

@@ -65,6 +65,7 @@ def main():
         if key in ("response", "refine"):
             cmd.add_argument("--supplement-root", type=Path, help="Reconstruction with registered additional views")
         if key == "refine":
+            cmd.add_argument("--shared-skin", action="store_true", help="Train a surface-shared skin material")
             cmd.add_argument("--dense-dir", help="Optional output directory from density")
         if key == "density":
             cmd.add_argument("--skip", type=int, default=1, help="Sample every Nth training observation")
@@ -125,7 +126,7 @@ def main():
     elif args.command == "density":
         path = grow_dense(ctx, cap, args.parent, out, skip=args.skip)
     else:
-        path = refine_dense(ctx, cap, args.parent, out, dense_dir=args.dense_dir, **params)
+        path = refine_dense(ctx, cap, args.parent, out, dense_dir=args.dense_dir, shared_skin=args.shared_skin, **params)
     print(path)
 
 

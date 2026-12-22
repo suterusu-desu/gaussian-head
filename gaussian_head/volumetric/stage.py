@@ -481,6 +481,13 @@ class VolumetricStage:
             return rgb, alpha
         return (rgb, alpha, mass) if tag or extras is not None else rgb
 
+    def render_direct(self, drive, expression, opening, g, W, K, n=800, *, rest=None, **options):
+        """Render an external GNM fit. Native poses and sliders bypass this adapter."""
+        pose = drive.map(expression, opening, rest=rest)
+        if pose.ndim != 1:
+            raise ValueError("render_direct takes one performance frame")
+        return self.render(pose, g, W, K, n, **options)
+
     def prepare(self, q: dict[str, Any], n: int = 800, zoom: float = 1.0, xr: bool = False):
         v = dict(q)
         yaw = v.pop("yaw", 0.0)

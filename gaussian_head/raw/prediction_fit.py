@@ -6,6 +6,7 @@ expression and conjugate gaze, with the fitted neutral residual retained.
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 import functools
 import time
 import numpy as np
@@ -93,7 +94,7 @@ def make_calibrated_forward(
         id_val = b_gnm.identity.value
         # Keep expression within safe anatomical bounds
         expr_raw = b_gnm.expression.value
-        expr_face = jnp.clip(expr_raw[..., :350], -3.5, 3.5)
+        expr_face = jnp.clip(expr_raw[..., :350], -FACE_LIMIT, FACE_LIMIT)
         expr_tongue = jnp.clip(expr_raw[..., 350:382], -12.0, 12.0)
         expr_pupil = jnp.clip(expr_raw[..., 382:], -3.5, 3.5)
         expr_val = jnp.concatenate([expr_face, expr_tongue, expr_pupil], axis=-1)
@@ -133,7 +134,7 @@ def eval_lm_reproj(fwd_fn, params, coll) -> float:
 
 def deploy(e, g, R, conv):
     e = e.copy()
-    e[:, :350] = np.clip(e[:, :350], -3.5, 3.5)
+    e[:, :350] = np.clip(e[:, :350], -FACE_LIMIT, FACE_LIMIT)
     e[:, 350:382] = np.clip(e[:, 350:382], -12, 12)
     e[:, 382:] = np.clip(e[:, 382:], -3.5, 3.5)
     g = g.clip(-np.rad2deg(0.75), np.rad2deg(0.75)).astype("f")

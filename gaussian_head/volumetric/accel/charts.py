@@ -7,6 +7,7 @@ increments are pre-evaluated once.
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 import torch
 
 from ..raster import mv
@@ -102,7 +103,7 @@ class Charts:
     def inherit(self, e: torch.Tensor):
         if torch.is_grad_enabled():
             raise RuntimeError("Forward only")
-        q = torch.cat((e[:350].clamp(-3.5, 3.5), e[350:382].clamp(-14.0, 14.0), e[382:].clamp(-3.5, 3.5)))
+        q = torch.cat((e[:350].clamp(-FACE_LIMIT, FACE_LIMIT), e[350:382].clamp(-14.0, 14.0), e[382:].clamp(-3.5, 3.5)))
         mode = torch.cat([fn(q[s])[0] @ basis for fn, s, basis in self.lower])
         if mode.numel() != self.legacy_count * 11:
             raise ValueError("Unexpected inherited shape")

@@ -7,6 +7,7 @@ optical flow while strictly zeroing rendered-vs-source photometric residuals on 
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 from pathlib import Path
 
 import numpy as np
@@ -134,7 +135,7 @@ def register_temporal_tracks(
     sg0 = T(g0).clamp(-42.97, 42.97)
     seed_t = T(se)
     fs = clean(seq.xy)
-    scale = T([3.5] * 350 + [12.0] * 32 + [3.5])
+    scale = T([FACE_LIMIT] * 350 + [12.0] * 32 + [3.5])
     base_e = T(prev["e"]).clamp(-scale, scale)
     init_uv = proj(eval_points(base_e), initialW)
 

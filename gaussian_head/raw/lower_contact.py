@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -13,7 +14,7 @@ from ..volumetric.base_rig import polar_decompose_3x3
 def body(net, e):
     """Evaluate just the articulated vertices, retaining gradients to all pose coefficients."""
     r = net.A.r
-    raw = torch.cat([e[:, :350].clamp(-3.5, 3.5), e[:, 350:382].clamp(-14, 14),
+    raw = torch.cat([e[:, :350].clamp(-FACE_LIMIT, FACE_LIMIT), e[:, 350:382].clamp(-14, 14),
                      e[:, 382:383].clamp(-3.5, 3.5)], 1)
     d = (raw @ r.B_exp).view(len(e), -1, 3)
     offsets = torch.zeros_like(d)

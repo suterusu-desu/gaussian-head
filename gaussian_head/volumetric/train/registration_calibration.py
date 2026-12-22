@@ -1,5 +1,6 @@
 """Calibrate GNM expression coordinates and smooth the registration correction."""
 
+from gaussian_head.limits import FACE_LIMIT
 from pathlib import Path
 
 import numpy as np
@@ -109,7 +110,7 @@ def merge_registration(seq, photo, reference):
         bias = estimate_correction(extrinsic[s], features, fit, scale, 7.0)
         camera[s, :3, :3] = Rotation.from_rotvec(bias[:, :3]).as_matrix() @ w[s, :3, :3]
         camera[s, :3, 3] += bias[:, 3:]
-    result[:, :350] = result[:, :350].clip(-3.5, 3.5)
+    result[:, :350] = result[:, :350].clip(-FACE_LIMIT, FACE_LIMIT)
     result[:, 350:382] = result[:, 350:382].clip(-14.0, 14.0)
     return dict(e=result, g=gaze.clip(-43.0, 43.0), W=camera, K=reference["K"])
 

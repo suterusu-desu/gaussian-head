@@ -107,7 +107,7 @@ def _configure_eyes(ctx, cap, parent, folder, device):
 
 
 def fit_appearance(ctx, cap, parent, out, *, start="articulate", through="cervical",
-                   steps=None, counts=None, rate=1., device="cuda", lens_only=False):
+                   steps=None, counts=None, rate=1., device="cuda", lens_only=False, views=None):
     """Run an ordered set of stages. Restart from any saved boundary using its actor.json."""
     plan = schedule(start, through, steps, counts, lens_only=lens_only)
     if not np.isfinite(rate) or rate <= 0:
@@ -149,6 +149,11 @@ def fit_appearance(ctx, cap, parent, out, *, start="articulate", through="cervic
         dest = root / stage
         dest.mkdir()
         kw = dict(**common, steps=count)
+        if views is not None and stage in ("dental", "jaw"):
+            from ..volumetric.train.appearance_views import AppearanceViews
+
+            kw["appearance_views"] = AppearanceViews(views, ctx, stage, seed=7542)
+            report["views_sha256"] = file_sha256(Path(views) / "views.json")
         args = ctx, s, cap.driver, ckpt
         if stage == "articulate":
             ckpt = stages.train_articulate(*args, forehead, dest, **kw)
@@ -181,6 +186,7 @@ def fit_appearance(ctx, cap, parent, out, *, start="articulate", through="cervic
         report["stages"][stage] = {"sha256": file_sha256(ckpt), "seconds": time.perf_counter() - begin}
         _record(root / "fit.json", report)
         print("complete", stage, report["stages"][stage], flush=True)
+        del kw
         gc.collect()
         if torch.device(device).type == "cuda":
             torch.cuda.empty_cache()
@@ -194,6 +200,7 @@ def main():
     parser.add_argument("--parent", type=Path, help="Override config checkpoint with an intermediate parent")
     parser.add_argument("--rest", type=Path, help="Matching parent rest field")
     parser.add_argument("--actions", type=Path, help="Actor-specific control bank for playback")
+    parser.add_argument("--views", type=Path, help="Optional registered dental and chin study bundle")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--steps", type=int, help="Override number of steps in each stage")
     parser.add_argument("--count", action="append", default=[], help="Individual override, e.g. lens=1200")
@@ -222,7 +229,7 @@ def main():
         counts[name] = int(value)
     capture = RegisteredCapture.from_json(args.capture)
     print(fit_appearance(ctx, capture, parent, args.out, start=args.start, through=args.through,
-                         steps=args.steps, counts=counts, rate=args.rate, lens_only=args.lens_only))
+                         steps=args.steps, counts=counts, rate=args.rate, lens_only=args.lens_only, views=args.views))
 
 
 if __name__ == "__main__":

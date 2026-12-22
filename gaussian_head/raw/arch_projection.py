@@ -8,6 +8,7 @@ supply tooth colour, change a driver or assume the learned Dental residual.
 
 from __future__ import annotations
 
+from gaussian_head.limits import FACE_LIMIT
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, grey_closing, minimum_filter1d
 
@@ -25,7 +26,7 @@ class _Arch:
         shape = basis[:, ids].reshape(len(basis), -1)
         self.active = np.flatnonzero(np.any(shape != 0, axis=1))
         self.basis = np.ascontiguousarray(shape[self.active], dtype="f")
-        self.limits = np.where((self.active >= 350) & (self.active < 382), 14., 3.5).astype("f")
+        self.limits = np.where((self.active >= 350) & (self.active < 382), 14., np.where(self.active < 350, FACE_LIMIT, 3.5)).astype("f")
 
     def edge(self, expr, P, width, upper):
         v = self.rest

@@ -298,6 +298,14 @@ def restore_volumetric_model(
     else:
         resp = Response(a, compact=mcfg["compact"])
 
+    if "shared_skin" in mcfg:
+        from .shared_skin import attach
+
+        if not isinstance(resp, Refined) or mcfg["shared_skin"].get("version") not in (1, 2):
+            raise ValueError("Unsupported shared skin checkpoint")
+        attach(resp, state=weights, version=mcfg["shared_skin"]["version"])
+        if resp.fmt["shared_skin"] != mcfg["shared_skin"]:
+            raise ValueError("Shared skin layout mismatch")
     if mcfg.get("aperture"):
         resp.edge_control()
     if mcfg.get("lens"):

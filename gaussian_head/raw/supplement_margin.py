@@ -1,5 +1,6 @@
 """Fit the two physical lid margins without changing the camera or lower face."""
 
+from gaussian_head.limits import FACE_LIMIT
 import numpy as np
 from scipy.optimize import minimize
 
@@ -25,7 +26,7 @@ def robust_step(prior, terms, contacts, seed):
     # Clipping an unconstrained step loses contact whenever one muscle saturates.
     # Solve inside the actual control limits and redistribute the remaining load.
     fit = minimize(objective, np.zeros_like(seed, dtype=float), method="L-BFGS-B", jac=True,
-                   bounds=np.column_stack((-3.5 - seed, 3.5 - seed)),
+                   bounds=np.column_stack((-FACE_LIMIT - seed, FACE_LIMIT - seed)),
                    options=dict(maxiter=150, ftol=1e-10, gtol=1e-6))
     if fit.status not in (0, 1) or not np.isfinite(fit.x).all():
         raise ValueError(f"Unstable supplemental lid solve: {fit.message}")

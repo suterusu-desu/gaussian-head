@@ -196,6 +196,9 @@ class Response(nn.Module):
             dv = torch.lerp(dv, mean, 0.43)
         V = self.rigidify(V0 + dv)
         delta = torch.tanh(delta) * self.gain
+        if hasattr(self, "skin_map"):
+            # Dynamic size, opacity and color stay local only off the shared skin.
+            delta = torch.cat((delta[:, :6], delta[:, 6:].masked_fill(self.skin_map.mask[:, None], 0.)), 1)
         disp = mv(self.A.r.R_c[self.A.bf], delta[:, :3] * self.detail_scale[:, :3])
         dr = delta[:, 3:6] * self.detail_scale[:, 3:6]
         ds = F.pad(delta[:, 6:8] * self.detail_scale[:, 6:8], (0, 1))
@@ -232,6 +235,11 @@ class Response(nn.Module):
         A = self.A
         V0 = A.geometry(e, g, w)
         V, extra, reg, code = self.correct(V0, e)
+        if getattr(A.r, "contact", None) is not None:
+            # A learned displacement may cross the lining again. Recheck
+            # the final surface in head coordinates before splat transport.
+            V = A.r.contact.tuck(V, iterations=4)
+            V = A.r.contact.globe(V, A.I[:, 2])
         J, U, Tc, lo, hi = blend(A.r, V, A.kernel)
         rig = (V, J, U, Tc, lo, hi)
         inherit = A.inherit(e)
@@ -344,6 +352,11 @@ class Refined(Response):
         A = self.A
         V0 = A.geometry(e, g, w)
         V, extra, reg, code = self.correct(V0, e)
+        if getattr(A.r, "contact", None) is not None:
+            # A learned displacement may cross the lining again. Recheck
+            # the final surface in head coordinates before splat transport.
+            V = A.r.contact.tuck(V, iterations=4)
+            V = A.r.contact.globe(V, A.I[:, 2])
         if hasattr(self, "mentalis"):
             extra = (*extra[:-1], self.mentalis(e, extra[-1]))
         if hasattr(self, "canthus"):
@@ -370,7 +383,11 @@ class Refined(Response):
         Tc = Tc.index_copy(0, self.lsteel, (A.r.T_c[self.lsteel] - self.arch_c) @ R.T + ctr)
         rig = (V, J, U, Tc, lo, hi)
         inherit = A.inherit(e)
+        if hasattr(self, "skin_map"):
+            extra, inherit = self.skin_map.transport(extra, inherit, e, W)
         state = A.transport(rig, inherit, extra)
+        if hasattr(self, "skin_map") and hasattr(self.skin_map, "contact"):
+            state = self.skin_map.contact.apply(V, state)
         return state, V, extra, reg, code, lo, ctr
 
     def field(self, e: torch.Tensor, g: torch.Tensor, W: torch.Tensor, w=None, fade: bool = False):

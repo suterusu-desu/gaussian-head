@@ -88,7 +88,7 @@ def grow_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, ou
 
 
 def refine_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, out: str | Path,
-                 *, dense_dir: str | Path | None = None, steps: int = 7200,
+                 *, dense_dir: str | Path | None = None, steps: int = 7200, shared_skin: bool = False,
                  seed: int = 4912, rate: float = 1.0, supplement_root: str | Path | None = None) -> Path:
     """Load the source checkpoint against its own rest field, then transfer to a distinct dense field."""
     output = _empty(out)
@@ -105,5 +105,5 @@ def refine_dense(ctx: AssetContext, cap: RegisteredCapture, parent: str | Path, 
             if record[key + "_sha256"] != file_sha256(path):
                 raise ValueError(f"Density transfer source mismatch: {key}")
     return train_refined(ctx, cap.sequence, cap.driver, parent, output,
-                         dense_origin_pt=origin, dense_context=dense_ctx, steps=steps, seed=seed, rate=rate,
+                         dense_origin_pt=origin, dense_context=dense_ctx, steps=steps, seed=seed, rate=rate, shared_skin=shared_skin,
                          supplement_root=supplement_root)

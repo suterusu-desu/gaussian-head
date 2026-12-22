@@ -132,6 +132,7 @@ def train_refined(
     dense_origin_pt: str | Path | None = None,
     dense_context: AssetContext | None = None,
     dense_source_tag: str = "dense1",
+    shared_skin: bool = False,
     steps: int = 7200,
     rate: float = 1.0,
     seed: int = 4912,
@@ -166,6 +167,18 @@ def train_refined(
     portraits = Portraits(seq, dev)
     additional = AdditionalViews(supplement_root, seq, ctx, seed)
     groups = [dict(params=params, lr=lr, start=lr) for params, lr in net.groups()]
+    shared_skin = shared_skin or hasattr(net, "skin_map")
+    novel_steps = 0
+    if shared_skin:
+        from ..shared_skin import attach
+        from .shared_skin import pose_bank, unpaired_loss
+
+        bank = pose_bank(D, additional)
+        if not hasattr(net, "skin_map"):
+            attach(net, poses=bank)
+        novel_rng = np.random.default_rng(seed + 1)
+        groups.append(dict(params=net.skin_map.parameters(), lr=.014, start=.014))
+        print("shared skin", net.fmt["shared_skin"], "observations", len(bank) - 1, flush=True)
     opt = torch.optim.Adam(groups, eps=1.0e-9, fused=(dev.type == "cuda"))
 
     n = 0
@@ -206,6 +219,9 @@ def train_refined(
 
             (loss + reg).backward()
             additional.accumulate(net, n)
+            if shared_skin and n % 6 == 0:
+                (4. * unpaired_loss(net, bank, novel_rng)).backward()
+                novel_steps += 1
             norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 0.28, foreach=True, error_if_nonfinite=True)
             opt.step()
             fitted.append(i)
@@ -218,6 +234,8 @@ def train_refined(
     report = dict(source=net.A.source, gaussians=len(net.A.x), rate=rate, steps=n, seed=seed,
                   unique_indices=len(set(fitted)), fitted_indices=fitted)
     additional.report(report)
+    if shared_skin:
+        report["shared_skin"] = dict(net.fmt["shared_skin"], unpaired_steps=novel_steps, observations=len(bank) - 1)
     (out / "fit.json").write_text(json.dumps(report, indent=2, allow_nan=False), encoding="utf-8")
     return out / "response.pt"
 
@@ -323,6 +341,7 @@ def train_dental(
     rate: float = 1.0,
     seed: int = 4918,
     device: str = "cuda",
+    appearance_views=None,
 ) -> Path:
     """Stage 7B: Dental & oral interior (+ optional Aperture) photometric/contact refinement."""
     torch.manual_seed(seed)
@@ -372,9 +391,13 @@ def train_dental(
                 + D.contact(i, p)
             )
         (loss + reg).backward()
+        if appearance_views is not None:
+            appearance_views.accumulate(net, n)
         nn_clip(net)
         opt.step()
 
+    if appearance_views is not None:
+        appearance_views.report(out)
     net.write(out / "response.pt", steps)
     return out / "response.pt"
 
@@ -635,6 +658,7 @@ def train_jowl(
     rate: float = 1.0,
     seed: int = 987278,
     device: str = "cuda",
+    appearance_views=None,
 ) -> Path:
     """Stage 9A: Lower jaw / chin continuum (Jowl + Limit) training."""
     torch.manual_seed(seed)
@@ -678,9 +702,13 @@ def train_jowl(
         weight = m.sum().clamp_min(150.0)
         rgb = (m * robust(err, 0.015166)).sum() / (weight * 3.0)
         (1.21 * rgb + reg).backward()
+        if appearance_views is not None:
+            appearance_views.accumulate(parent, step, net, bound)
         nn_clip(net)
         opt.step()
 
+    if appearance_views is not None:
+        appearance_views.report(out)
     weights = dict(parent.state_dict())
     weights.update({"jowl." + k: v for k, v in net.state_dict().items()})
     fmt = dict(parent.fmt, jaw_material=dict(limit=True, mental=hasattr(parent, "mentalis"),
