@@ -82,3 +82,22 @@ def test_lateral_lining_above_gum_line_is_buried_but_center_stays_free():
                                           part=torch.tensor([8, 8, 5, 10, 10])))
     assert contact.roots.tolist() == [0, 3]
     assert contact.weight.tolist() == [1., 1.]
+
+
+def test_retracted_lip_cannot_eject_lining_out_of_the_face():
+    from types import SimpleNamespace
+
+    from gaussian_head.volumetric.surface_support import RootContact
+
+    surface = torch.tensor([[35., 70., -71.]]).repeat(4, 1)
+    pos = surface[:1].clone()
+    state = (pos, torch.eye(3)[None])
+    roots = object.__new__(RootContact)
+    roots.roots = torch.tensor([0])
+    roots.area = torch.arange(4)
+    roots.weight = torch.ones(1)
+    normal = torch.tensor([[0., 0., 1.]]).expand_as(surface)
+    roots.contact = SimpleNamespace(sign=1., _normals=lambda v: normal)
+    torch.testing.assert_close(roots.apply(surface, state)[0], pos)
+    roots.contact.sign = -1.
+    assert roots.apply(surface, state)[0][0, 2] > pos[0, 2]

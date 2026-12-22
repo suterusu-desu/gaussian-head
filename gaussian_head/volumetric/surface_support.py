@@ -83,5 +83,11 @@ class RootContact:
         normal = self.contact.sign * self.contact._normals(vertices)
         n = normalize((w * normal[ids]).sum(1), dim=1)
         surface = (w * vertices[ids]).sum(1)
+        # A retracted lip can flip the nearest tangent over the rim of the
+        # mouth. A back-facing plane would eject lining through the cheek.
+        # Admit only outward-facing planes in the local arch cross-section.
+        outward = normalize(torch.stack((pos[:, 0] - 4., torch.zeros_like(pos[:, 1]),
+                                          pos[:, 2] + 48.), 1), dim=1)
+        weight = weight * fade((n * outward).sum(1) / .35)
         tucked = inside_surface(pos, cov[self.roots], surface, n, weight)
         return (x.index_copy(0, self.roots, tucked), cov, *other)
