@@ -11,6 +11,7 @@ license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 readme = "README.md"
 dependencies = [
+    "gaussian-capture>=0.1",
     "numpy>=1.26",
     "Pillow>=11,<13",
     "scipy>=1.12",

@@ -35,11 +35,21 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 CONTRACT = "gaussian-head.splats/1"
-SPLATS = "KHR_gaussian_splatting"
-FLIP = np.array([1.0, -1.0, -1.0], "f")  # capture (+Y down, -Z frontal) to glTF axes
-C0 = 0.28209479177387814
-# Sign of each real harmonic, degrees 0 to 3, when y and z change sign.
-MIRROR = np.array([1, -1, -1, 1, -1, 1, 1, -1, 1, -1, 1, -1, -1, 1, -1, 1], "f")
+from gaussian_capture.export import (
+    C0,
+    CODES,
+    FLIP,
+    MIRROR,
+    SPLATS,
+    TYPES,
+    covariance,
+    flip_rotation,
+    frames,
+    mesh_frames,
+    triangle_frames,
+    write_ply,
+)
+
 MATERIAL = {
     "albedo": 3,
     "roughness": 1,
@@ -50,51 +60,6 @@ MATERIAL = {
     "normal": 2,
 }
 NAMES = {"normal": "_NORMAL_OFFSET"}
-TYPES = {1: "SCALAR", 2: "VEC2", 3: "VEC3", 4: "VEC4"}
-CODES = {"f4": 5126, "u2": 5123, "u1": 5121}
-
-
-def triangle_frames(vertices, faces):
-    """Centroid, orthonormal axes and size of every triangle, as the trainer defines them."""
-    a, b, c = (vertices[faces[:, i]].astype(float) for i in range(3))
-    e, f = b - a, c - a
-    cross = np.cross(e, f)
-    area, edge = (np.linalg.norm(v, axis=1).clip(1e-12) for v in (cross, e))
-    x, n = e / edge[:, None], cross / area[:, None]
-    axes = np.stack((x, np.cross(n, x), n), -1)
-    return (a + b + c) / 3.0, axes, 0.5 * (edge + area / edge)
-
-
-def mesh_frames(vertices, faces, corners, weights):
-    """Normal and tangent of the frame of the material, on a neutral or a posed carrier.
-
-    The normal blends the area weighted normals of three vertices. The tangent
-    follows the edge from the first to the second. With the bitangent
-    cross(normal, tangent) and (u, v) = `_NORMAL_OFFSET`, a splat is shaded with
-    normalize(normal + u * tangent + v * bitangent).
-    """
-    unit = lambda v: v / np.linalg.norm(v, axis=1, keepdims=True).clip(1e-12)
-    vertices, corners = np.asarray(vertices, float), np.asarray(corners, int)
-    a, b, c = (vertices[faces[:, i]] for i in range(3))
-    around = np.zeros_like(vertices)
-    for i in range(3):
-        np.add.at(around, faces[:, i], np.cross(b - a, c - a))
-    normal = unit((unit(around)[corners] * weights[..., None]).sum(1))
-    edge = vertices[corners[:, 1]] - vertices[corners[:, 0]]
-    return normal, unit(edge - normal * (normal * edge).sum(1, keepdims=True))
-
-
-def covariance(rotation, scale):
-    """3x3 covariance from xyzw quaternions and standard deviations."""
-    half = Rotation.from_quat(rotation).as_matrix() * scale[:, None]
-    return half @ half.transpose(0, 2, 1)
-
-
-def flip_rotation(wxyz):
-    """Rotate capture orientations into glTF axes. Returns xyzw with a positive real part."""
-    turn = Rotation.from_matrix(np.diag(FLIP).astype(float))
-    q = (turn * Rotation.from_quat(np.roll(wxyz, -1, axis=1))).as_quat()
-    return np.where(q[:, 3:] < 0, -q, q)
 
 
 def from_model(model, degree=3):
@@ -279,16 +244,6 @@ def pose(attributes, faces, contract, rest, posed, head, neck):
     carried = rigid[:, :1] * place(head) + rigid[:, 1:] * place(neck)
     pick = lambda a, b: np.where(still.reshape(-1, *[1] * (a.ndim - 1)), a, b)
     return pick(carried, out), pick(head[:3, :3] @ axes, turned), pick(scale, size)
-
-
-def frames(rotation, scale, outward):
-    """Normal along the thinnest axis, turned outward, and tangent along the longest."""
-    axes = Rotation.from_quat(rotation).as_matrix()
-    order = np.argsort(scale, axis=1, kind="stable")
-    pick = lambda k: np.take_along_axis(axes, order[:, None, k : k + 1], 2)[..., 0]
-    normal, tangent = pick(0), pick(2)
-    normal = np.where((normal * outward).sum(1, keepdims=True) < 0, -normal, normal)
-    return normal, np.c_[tangent, np.ones(len(tangent))]
 
 
 def describe(splats, carrier, *, parts, tissues=(), source=None):
@@ -536,30 +491,3 @@ def check(attributes, mesh, faces, contract):
         near = [(a * b).sum(1) > 0.999 for a, b in zip(there, (normal, tangent))]
         test(near, "tangent frame does not follow from the carrier")
     return wrong
-
-
-def write_ply(path, attributes):
-    """The splats alone in the binary layout of the first 3DGS paper."""
-    sh = [v for k, v in attributes.items() if ":SH_DEGREE_" in k]
-    rest = np.stack(sh[1:], 2).reshape(len(sh[0]), -1) if len(sh) > 1 else None
-    opacity = attributes[f"{SPLATS}:OPACITY"].astype(float).clip(1e-6, 1 - 1e-6)
-    columns = {
-        ("x", "y", "z"): attributes["POSITION"],
-        ("nx", "ny", "nz"): attributes["NORMAL"],
-        tuple(f"f_dc_{i}" for i in range(3)): sh[0],
-    }
-    if rest is not None:
-        # All red coefficients come first, then green, then blue.
-        columns[tuple(f"f_rest_{i}" for i in range(rest.shape[1]))] = rest
-    columns[("opacity",)] = np.log(opacity / (1 - opacity))[:, None]
-    columns[tuple(f"scale_{i}" for i in range(3))] = np.log(
-        attributes[f"{SPLATS}:SCALE"]
-    )
-    columns[tuple(f"rot_{i}" for i in range(4))] = np.roll(
-        attributes[f"{SPLATS}:ROTATION"], 1, 1
-    )
-    names = [name for group in columns for name in group]
-    lines = ["ply", "format binary_little_endian 1.0", f"element vertex {len(opacity)}"]
-    lines += [f"property float {name}" for name in names] + ["end_header", ""]
-    table = np.concatenate([np.asarray(v, "<f4") for v in columns.values()], 1)
-    Path(path).write_bytes("\n".join(lines).encode() + table.tobytes())
