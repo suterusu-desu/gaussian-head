@@ -50,11 +50,11 @@ Place the eleven files in `$work\video` using the filenames in step 1. Use fresh
 ```powershell
 uv venv --no-project --python 3.12 "$work\render"
 uv pip install --python $py --index-url https://download.pytorch.org/whl/cu130 "torch==2.10.0+cu130"
-uv pip install --python $py -e ".[raw,cuda,ui,review]" "gsplat==1.5.3" "pycolmap==4.2.1" "ai-edge-litert==2.4.1" "setuptools<81" packaging "backports.strenum==1.2.8"
+uv pip install --python $py -e "../gaussian-capture" -e ".[raw,cuda,ui,review]" "gsplat==1.5.3" "pycolmap==4.2.1" "ai-edge-litert==2.4.1" "setuptools<81" packaging "backports.strenum==1.2.8"
 
 uv venv --no-project --python 3.13 "$work\predict"
 $google = "google-gnm[predict] @ git+https://github.com/google/GNM.git@6b06df1cf3d49e4fb506f16d58158643acb2f737"
-uv pip install --python $pred -e ".[gnm-fit]" $google "ai-edge-litert==2.5.0" "backports.strenum==1.2.8"
+uv pip install --python $pred -e "../gaussian-capture" -e ".[gnm-fit]" $google "ai-edge-litert==2.5.0" "backports.strenum==1.2.8"
 uv pip check --python $py
 uv pip check --python $pred
 & $pred -c "from gaussian_head.raw import prediction_fit; from gnm.prediction.predictors import landmarks, gmr; print('Prediction imports OK')"
@@ -267,7 +267,7 @@ Use a fresh `../demo-project` path. This checks the basic CLI, a small fitting a
 ```powershell
 uv venv --no-project --python 3.12 ..\head-demo-env
 $demo = "..\head-demo-env\Scripts\gaussian-head.exe"
-uv pip install --python ..\head-demo-env\Scripts\python.exe -e ".[dev]"
+uv pip install --python ..\head-demo-env\Scripts\python.exe -e "..\gaussian-capture" -e ".[dev]"
 & $demo doctor
 & $demo init-synthetic ../demo-project --resolution 32
 & $demo fit ../demo-project --capture ../demo-project/data/capture --backend torch --steps 60

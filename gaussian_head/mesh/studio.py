@@ -132,6 +132,7 @@ def run(task, *, gpu=False, timeout=1200):
             loc = Path(tmp) / name
             loc.mkdir()
             env["BLENDER_USER_" + name] = str(loc)
+        forward_hair_env(env)
         env.update(
             WORKBENCH_CYCLES_DEVICE="optix" if gpu else "cpu",
             PYTHONNOUSERSITE="1",

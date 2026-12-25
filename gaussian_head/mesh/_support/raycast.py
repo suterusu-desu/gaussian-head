@@ -1,8 +1,6 @@
 """Embree triangle-mesh raycasting helper."""
 
 import numpy as np
-from embreex.mesh_construction import TriangleMesh
-from embreex.rtcore_scene import EmbreeScene
 
 
 def cast(scene, origin, directions):

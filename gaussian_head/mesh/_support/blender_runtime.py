@@ -1,10 +1,10 @@
 """Isolated Blender jobs and bounded persistent studio batches."""
 
 import json
+import math
 import os
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -96,18 +96,18 @@ def optix_tile_size():
 
 
 def runtime_lease():
-    """Use explicit coordination, or the adjacent shared-machine installation."""
-    configured = os.environ.get("WORKBENCH_RUNTIME_LEASE")
-    if configured:
-        return configured
-    sibling = (
-        Path(__file__).resolve().parents[2] / "bureau/tools/playtest/RuntimeLease.ps1"
+    """Return an explicitly configured GPU lease script, or None when running standalone."""
+    configured = (
+        os.environ.get("GAUSSIAN_HEAD_RUNTIME_LEASE")
+        or os.environ.get("WORKBENCH_RUNTIME_LEASE")
     )
-    return str(sibling) if sibling.is_file() else None
+    return configured or None
 
 
 def runtime_command(script, action, run_id, *args):
-    """Use the project's fenced admission protocol. Never recover another owner's run."""
+    """Run an opt-in external GPU lease script when configured via environment variable."""
+    owner = os.environ.get("GAUSSIAN_HEAD_LEASE_OWNER", "gaussian-head-studio")
+    project = os.environ.get("GAUSSIAN_HEAD_LEASE_PROJECT", "gaussian-head")
     cmd = [
         "pwsh",
         "-NoProfile",
@@ -117,9 +117,9 @@ def runtime_command(script, action, run_id, *args):
         "-Action",
         action,
         "-Owner",
-        "workbench-studio",
+        owner,
         "-Project",
-        "modeling-workbench",
+        project,
         "-Mode",
         "HeadlessPerformance",
         "-NonInteractive",
