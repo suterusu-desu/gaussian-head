@@ -27,7 +27,9 @@ class _JobDirectory(TemporaryDirectory):
 
 
 def executable():
-    override = os.environ.get("MODELING_BLENDER")
+    override = os.environ.get("GAUSSIAN_HEAD_BLENDER") or os.environ.get(
+        "MODELING_BLENDER"
+    )
     if override:
         return str(Path(override).resolve(strict=True))
     found = shutil.which("blender")
@@ -41,12 +43,14 @@ def executable():
     for path in paths:
         if path.is_file():
             return str(path)
-    raise ValueError("Set MODELING_BLENDER to your Blender executable")
+    raise ValueError("Set GAUSSIAN_HEAD_BLENDER to your Blender executable")
 
 
 def studio_executable():
     """Prefer the local 5.2 LTS for the studio. Respect explicit version pins."""
-    if not os.environ.get("MODELING_BLENDER"):
+    if not (
+        os.environ.get("GAUSSIAN_HEAD_BLENDER") or os.environ.get("MODELING_BLENDER")
+    ):
         lts = (
             Path(os.environ.get("ProgramFiles", "C:/Program Files"))
             / "Blender Foundation/Blender 5.2/blender.exe"
@@ -57,7 +61,11 @@ def studio_executable():
 
 
 def device_mode():
-    mode = os.environ.get("WORKBENCH_CYCLES_DEVICE", "optix").lower()
+    mode = (
+        os.environ.get("GAUSSIAN_HEAD_CYCLES_DEVICE")
+        or os.environ.get("WORKBENCH_CYCLES_DEVICE")
+        or "optix"
+    ).lower()
     if mode not in ("cpu", "optix"):
         raise ValueError("Expected optix or explicit cpu")
     return mode
@@ -68,14 +76,21 @@ def local_cycles_device(scene):
     if device_mode() == "cpu":
         scene.cycles.device = "CPU"
         return ["CPU"]
-    if runtime_lease() and not os.environ.get("WORKBENCH_LEASED_CHILD"):
-        raise RuntimeError("Shared OptiX requires a Workbench leased process")
+    if runtime_lease() and not (
+        os.environ.get("GAUSSIAN_HEAD_LEASED_CHILD")
+        or os.environ.get("WORKBENCH_LEASED_CHILD")
+    ):
+        raise RuntimeError("Shared OptiX requires a leased process")
     import bpy
 
     prefs = bpy.context.preferences.addons["cycles"].preferences
     prefs.compute_device_type = "OPTIX"
     prefs.refresh_devices()
-    requested = os.environ.get("WORKBENCH_OPTIX_GPU", "")
+    requested = (
+        os.environ.get("GAUSSIAN_HEAD_OPTIX_GPU")
+        or os.environ.get("WORKBENCH_OPTIX_GPU")
+        or ""
+    )
     for d in prefs.devices:
         d.use = d.type == "OPTIX" and requested.casefold() in d.name.casefold()
     active = [d.name for d in prefs.devices if d.type == "OPTIX" and d.use]
@@ -89,10 +104,27 @@ def local_cycles_device(scene):
 
 def optix_tile_size():
     """Limit the resident path state without changing the sensor or samples."""
-    size = int(os.getenv("WORKBENCH_OPTIX_TILE_SIZE", "512"))
+    size = int(
+        os.getenv("GAUSSIAN_HEAD_OPTIX_TILE_SIZE")
+        or os.getenv("WORKBENCH_OPTIX_TILE_SIZE")
+        or "512"
+    )
     if size not in (128, 256, 512):
         raise ValueError("Expected 128, 256 or 512 pixels per tile edge")
     return size
+
+
+def _powershell_executable() -> str:
+    found = shutil.which("pwsh")
+    if found:
+        return found
+    for candidate in (
+        Path(os.environ.get("ProgramFiles", "C:/Program Files"))
+        / "PowerShell/7/pwsh.exe",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("powershell") or "pwsh"
 
 
 def runtime_lease():
@@ -109,7 +141,7 @@ def runtime_command(script, action, run_id, *args):
     owner = os.environ.get("GAUSSIAN_HEAD_LEASE_OWNER", "gaussian-head-studio")
     project = os.environ.get("GAUSSIAN_HEAD_LEASE_PROJECT", "gaussian-head")
     cmd = [
-        "pwsh",
+        _powershell_executable(),
         "-NoProfile",
         "-NonInteractive",
         "-File",
@@ -131,7 +163,11 @@ def runtime_command(script, action, run_id, *args):
         *map(str, args),
     ]
     wait = (
-        int(os.getenv("WORKBENCH_LEASE_WAIT_SECONDS", "0"))
+        int(
+            os.getenv("GAUSSIAN_HEAD_LEASE_WAIT_SECONDS")
+            or os.getenv("WORKBENCH_LEASE_WAIT_SECONDS")
+            or "0"
+        )
         if action == "Acquire"
         else 0
     )
@@ -216,15 +252,17 @@ def leased_process(cmd, options, *, gpu=True):
                     "-OwnerProcessId",
                     os.getpid(),
                     "-Purpose",
-                    "Local Workbench lookdev",
+                    "Local studio lookdev",
                     "-LeaseSeconds",
                     180,
                 )["record"]
                 fence = record["coordination"]["fence"]
                 act("Begin")
             child_env = dict(options.get("env") or os.environ)
+            child_env.pop("GAUSSIAN_HEAD_LEASED_CHILD", None)
             child_env.pop("WORKBENCH_LEASED_CHILD", None)
             if fence:
+                child_env["GAUSSIAN_HEAD_LEASED_CHILD"] = run_id
                 child_env["WORKBENCH_LEASED_CHILD"] = run_id
             proc = subprocess.Popen(cmd, **{**options, "env": child_env})
             if fence:
@@ -244,7 +282,7 @@ def leased_process(cmd, options, *, gpu=True):
                 result = act("Release")
                 if result.get("fence") != fence or result.get("status") != "released":
                     raise RuntimeError("Runtime fence not released")
-                print("Released Workbench runtime", run_id, flush=True)
+                print("Released GPU runtime lease", run_id, flush=True)
             if failure:
                 raise RuntimeError("Lost runtime admission") from failure[0]
 

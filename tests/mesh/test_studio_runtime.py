@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 from pathlib import Path
 import sys
@@ -110,5 +109,37 @@ def test_studio_run_forwards_gaussian_hair_package_into_isolated_blender(tmp_pat
     studio.run({"operation": "audit", "output": str(out_dir)}, gpu=False)
     assert "GAUSSIAN_HAIR_PACKAGE" in captured["env"]
     assert Path(captured["env"]["GAUSSIAN_HAIR_PACKAGE"]).is_dir()
-    assert captured["env"]["WORKBENCH_CYCLES_DEVICE"] == "cpu"
+    assert captured["env"]["GAUSSIAN_HEAD_CYCLES_DEVICE"] == "cpu"
     assert captured["gpu"] is False
+
+
+def test_standalone_strict_qa_subprocess_passes_and_catches_penetration(tmp_path):
+    import numpy as np
+    from gaussian_head.mesh import rig_qa
+    from gaussian_head.mesh._support.untangle import MeshData, write_obj
+
+    def _tetra(name, x, size=1.0, *, opened=False):
+        v = (np.vstack((np.zeros(3), np.eye(3))) - 0.25) * size + [x, 0.0, 0.0]
+        f = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        return MeshData(name, v, f[1:] if opened else f)
+
+    parts = [
+        _tetra("upper_teeth_and_gums", 0.0),
+        _tetra("lower_teeth_and_gums", 10.0),
+        _tetra("tongue", 20.0),
+        _tetra("skin", -20.0, opened=True),
+        _tetra("Eye.left", 30.0, opened=True),
+        _tetra("Cornea.left", 30.0, 3.0),
+        _tetra("Eye.right", 40.0, opened=True),
+        _tetra("Cornea.right", 40.0, 3.0),
+    ]
+    counts = {p.name: len(p.faces) for p in parts}
+    clean_obj = tmp_path / "clean.obj"
+    write_obj(clean_obj, parts)
+    assert rig_qa.strict_report(clean_obj, tmp_path / "clean.json", counts) is True
+
+    # Overlapping shells must fail strict QA
+    parts[1] = _tetra("lower_teeth_and_gums", 0.2)
+    bad_obj = tmp_path / "bad.obj"
+    write_obj(bad_obj, parts)
+    assert rig_qa.strict_report(bad_obj, tmp_path / "bad.json", counts) is False

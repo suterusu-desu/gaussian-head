@@ -331,7 +331,7 @@ def tissue_fields(surface, original, *, regional=False):
 
 
 def spectral_direction():
-    """Use Workbench dermis to estimate the direction of chromatic change.
+    """Use spectral dermis optics to estimate the direction of chromatic change.
 
     Remove most of the shared attenuation. The base exposure is already solved.
     This is a pigment basis, not a measurement of vascular concentration.

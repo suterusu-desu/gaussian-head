@@ -1,4 +1,4 @@
-"""Pure-NumPy mesh self-intersection, welding, and OBJ export helpers."""
+"""Pure-NumPy mesh topology, self-intersection, cross-penetration, welding, and OBJ helpers."""
 
 from __future__ import annotations
 
@@ -952,12 +952,169 @@ def find_self_intersections(
     }
 
 
+def find_cross_penetrations(
+    vertices_a: np.ndarray,
+    faces_a: np.ndarray,
+    vertices_b: np.ndarray,
+    faces_b: np.ndarray,
+    *,
+    eps: float = DEFAULT_EPS,
+    area_eps: float = DEFAULT_AREA_EPS,
+    strict: bool = True,
+    valid_mask_a: np.ndarray | None = None,
+    valid_mask_b: np.ndarray | None = None,
+    witness_limit: int = DEFAULT_WITNESS_LIMIT,
+) -> dict[str, Any]:
+    """Find exact triangle-triangle cross-mesh penetrations between mesh A and B."""
+    va, fa = _validate_mesh_arrays(vertices_a, faces_a, "mesh_a")
+    vb, fb = _validate_mesh_arrays(vertices_b, faces_b, "mesh_b")
+    tva = va[fa]
+    tvb = vb[fb]
+
+    if valid_mask_a is None:
+        valid_mask_a = classify_triangles(va, fa, area_eps=area_eps, eps=eps)[
+            "valid_mask"
+        ]
+    if valid_mask_b is None:
+        valid_mask_b = classify_triangles(vb, fb, area_eps=area_eps, eps=eps)[
+            "valid_mask"
+        ]
+
+    ids_a = np.flatnonzero(valid_mask_a)
+    ids_b = np.flatnonzero(valid_mask_b)
+    if len(ids_a) == 0 or len(ids_b) == 0:
+        return {
+            "count": 0,
+            "affected_a_triangles": 0,
+            "affected_b_triangles": 0,
+            "candidate_pairs": 0,
+            "witness_pairs": [],
+        }
+
+    safe_a = np.where(valid_mask_a[:, None, None], tva, 0.0)
+    safe_b = np.where(valid_mask_b[:, None, None], tvb, 0.0)
+    min_a, max_a = safe_a.min(axis=1), safe_a.max(axis=1)
+    min_b, max_b = safe_b.min(axis=1), safe_b.max(axis=1)
+
+    tree_a = _AABBTree(min_a, max_a, ids_a)
+    tree_b = _AABBTree(min_b, max_b, ids_b)
+    la, lb = _cross_leaf_pairs(tree_a, tree_b, eps)
+
+    total_hits = 0
+    total_candidates = 0
+    affected_a = np.zeros(len(fa), dtype=bool)
+    affected_b = np.zeros(len(fb), dtype=bool)
+    witnesses: list[list[int]] = []
+
+    for pa, pb in _expand_cross_candidates(tree_a, tree_b, la, lb):
+        ov = np.all(
+            (min_a[pa] <= max_b[pb] + eps) & (min_b[pb] <= max_a[pa] + eps),
+            axis=1,
+        )
+        if not ov.any():
+            continue
+        pa = pa[ov]
+        pb = pb[ov]
+        total_candidates += len(pa)
+
+        hits = tri_tri_intersect_batch(
+            tva[pa, 0],
+            tva[pa, 1],
+            tva[pa, 2],
+            tvb[pb, 0],
+            tvb[pb, 1],
+            tvb[pb, 2],
+            eps=eps,
+            area_eps=area_eps,
+            strict=strict,
+        )
+        if hits.any():
+            ha = pa[hits]
+            hb = pb[hits]
+            total_hits += len(ha)
+            affected_a[ha] = True
+            affected_b[hb] = True
+            if len(witnesses) < witness_limit:
+                need = witness_limit - len(witnesses)
+                witnesses.extend(
+                    [int(a), int(b)]
+                    for a, b in zip(
+                        ha[:need].tolist(), hb[:need].tolist(), strict=True
+                    )
+                )
+
+    return {
+        "count": int(total_hits),
+        "affected_a_triangles": int(np.count_nonzero(affected_a)),
+        "affected_b_triangles": int(np.count_nonzero(affected_b)),
+        "candidate_pairs": int(total_candidates),
+        "witness_pairs": witnesses,
+    }
+
+
+def load_obj_parts(path: str | Path) -> list[MeshData]:
+    """Load triangle mesh object(s) from a Wavefront OBJ file."""
+    path = Path(path)
+    all_verts: list[list[float]] = []
+    groups: list[tuple[str, list[list[int]]]] = []
+    cur_name = path.stem
+    cur_faces: list[list[int]] = []
+
+    def flush() -> None:
+        if cur_faces:
+            groups.append((cur_name, list(cur_faces)))
+            cur_faces.clear()
+
+    with path.open("r", encoding="utf-8", errors="replace") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith(("o ", "g ")):
+                flush()
+                label = line[2:].strip()
+                cur_name = label or path.stem
+            elif line.startswith("v "):
+                toks = line.split()
+                if len(toks) >= 4:
+                    all_verts.append([float(toks[1]), float(toks[2]), float(toks[3])])
+            elif line.startswith("f "):
+                toks = line.split()[1:]
+                if len(toks) < 3:
+                    continue
+                n_v = len(all_verts)
+                ring: list[int] = []
+                for tok in toks:
+                    v_str = tok.split("/")[0]
+                    vi = int(v_str)
+                    ring.append(vi - 1 if vi > 0 else n_v + vi)
+                for k in range(1, len(ring) - 1):
+                    cur_faces.append([ring[0], ring[k], ring[k + 1]])
+    flush()
+
+    if not all_verts or not groups:
+        raise ValueError(f"{path}: no triangle geometry found in OBJ")
+    verts_arr = np.asarray(all_verts, dtype=np.float64)
+    parts: list[MeshData] = []
+    for name, flist in groups:
+        f_arr = np.asarray(flist, dtype=np.int64)
+        used, inv = np.unique(f_arr, return_inverse=True)
+        parts.append(
+            MeshData(
+                name=name,
+                vertices=np.ascontiguousarray(verts_arr[used], dtype=np.float64),
+                faces=np.ascontiguousarray(inv.reshape(-1, 3), dtype=np.int64),
+            )
+        )
+    return parts
+
+
 def write_obj(path: str | Path, parts: list[MeshData]) -> None:
     """Write one or more triangle meshes in full float64 precision (`%.17g`)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write("# Exported by modeling-workbench mesh_untangle\n")
+        handle.write("# Exported by gaussian-head\n")
         offset = 1
         for part in parts:
             verts, tris = _validate_mesh_arrays(part.vertices, part.faces, part.name)

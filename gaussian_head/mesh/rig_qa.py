@@ -16,7 +16,15 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from ._support.untangle import MeshData, weld_vertex_positions, write_obj
+from ._support.untangle import (
+    MeshData,
+    classify_triangles,
+    find_cross_penetrations,
+    find_self_intersections,
+    load_obj_parts,
+    weld_vertex_positions,
+    write_obj,
+)
 from .surface import Refinement, Surface, split_quads
 
 
@@ -191,7 +199,7 @@ PART_ERRORS = (
 
 
 def strict_ok(data, target, counts):
-    """Validate the actual hero-qa result, including every anatomical pair."""
+    """Validate the actual strict-QA result, including every anatomical pair."""
     if set(counts) != SHELLS or any(count <= 0 for count in counts.values()):
         return False
     try:
@@ -334,7 +342,105 @@ def audit(directory, names, level, *, posed_surface=None):
     return passed
 
 
+def strict_qa_obj(target: str | Path, report_path: str | Path | None = None) -> dict:
+    """Run independent strict topology, self-intersection, and cross-pair QA on a multi-part OBJ."""
+    target = Path(target)
+    parts_list = load_obj_parts(target)
+    part_reports: dict[str, dict] = {}
+    total_tris = 0
+    totals = dict.fromkeys(PART_ERRORS, 0)
+    total_raw_self = 0
+    total_neg_vol = 0
+    violations: list[str] = []
+
+    for part in parts_list:
+        cls = classify_triangles(part.vertices, part.faces)
+        si = find_self_intersections(part.vertices, part.faces)
+        n_tris = int(len(part.faces))
+        raw_si = int(si["count"])
+        neg_vol = int(cls["negative_volume_closed_components"])
+        err_vals = {
+            "self_intersections": raw_si,
+            "degenerate_triangles": int(cls["degenerate_triangles"]),
+            "inverted_triangles": int(cls["inverted_triangles"]),
+            "duplicate_face_pairs": int(cls["duplicate_face_pairs"]),
+            "inconsistent_manifold_edges": int(cls["inconsistent_manifold_edges"]),
+            "non_orientable_components": int(cls["non_orientable_components"]),
+            "non_manifold_edges": int(cls["non_manifold_edges"]),
+        }
+
+        part_reports[part.name] = {
+            "triangles": n_tris,
+            "negative_volume_closed_components": neg_vol,
+            "raw_self_intersections": raw_si,
+            **err_vals,
+        }
+        total_tris += n_tris
+        total_raw_self += raw_si
+        total_neg_vol += neg_vol
+        for key, val in err_vals.items():
+            totals[key] += val
+            if val > 0:
+                violations.append(f"{part.name}:{key}={val}")
+        if neg_vol > 0:
+            violations.append(f"{part.name}:negative_volume_closed_components={neg_vol}")
+
+    cross_pairs: dict[str, dict] = {}
+    total_cross = 0
+    for a, b in combinations(parts_list, 2):
+        cp = find_cross_penetrations(a.vertices, a.faces, b.vertices, b.faces)
+        c = int(cp["count"])
+        total_cross += c
+        cross_pairs[f"{a.name} <-> {b.name}"] = {
+            "a": a.name,
+            "b": b.name,
+            "cross_penetrations": c,
+        }
+        if c > 0:
+            violations.append(f"{a.name}<->{b.name}:cross_penetrations={c}")
+
+    with target.open("rb") as stream:
+        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+
+    passed = len(violations) == 0
+    record = {
+        "schema": "gaussian-head.mesh-qa/1",
+        "model": target.name,
+        "model_sha256": sha,
+        "passed": passed,
+        "gate": {
+            "strict": True,
+            "passed": passed,
+            "status": "passed" if passed else "failed",
+            "violations": violations,
+        },
+        "summary": {
+            "part_count": len(parts_list),
+            "total_triangles": total_tris,
+            "raw_self_intersections": total_raw_self,
+            "flipped_winding_closed_shells": total_neg_vol,
+            "cross_penetrations": total_cross,
+            **totals,
+        },
+        "parts": part_reports,
+        "cross_pairs": cross_pairs,
+    }
+    if report_path is not None:
+        out = Path(report_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
 if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "strict-qa":
+        sp = argparse.ArgumentParser(description="Independent strict mesh QA")
+        sp.add_argument("target", type=Path)
+        sp.add_argument("--strict-qa", action="store_true")
+        sp.add_argument("--report", type=Path, required=True)
+        sargs = sp.parse_args(sys.argv[2:])
+        rec = strict_qa_obj(sargs.target, sargs.report)
+        raise SystemExit(0 if rec["passed"] else 2)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("names", nargs="+")

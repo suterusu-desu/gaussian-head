@@ -8,9 +8,11 @@ detail is invented and is never used: ``blend`` takes only what survives a low-p
 bounded, where several views of the prior agree.
 
 Everything is optional. Without a result file the solve is unchanged. Inference
-never runs on this machine. `run` drives ``colab-pub`` with its own state file and
-session name, and deletes the runtime even when a step fails. Pictures go only to
-that runtime's disk. See ``delight_worker`` for the code, weights and licences used.
+never runs on this machine. `run` drives an optional external Colab CLI runner
+(configured via `GAUSSIAN_HEAD_COLAB_CLI` or `tool=`, defaulting to ``colab-pub``)
+with its own state file and session name, and deletes the runtime even when a step
+fails. Pictures go only to that runtime's disk. See ``delight_worker`` for the code,
+weights and licences used.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import subprocess
 import tarfile
 from pathlib import Path
@@ -146,7 +149,9 @@ def read(path, request):
     return clips, record
 
 
-def run(archive, result, *, state, session, gpu="A100", timeout=1500, tool="colab-pub"):
+def run(archive, result, *, state, session, gpu="A100", timeout=1500, tool=None):
+    if tool is None:
+        tool = os.environ.get("GAUSSIAN_HEAD_COLAB_CLI", "colab-pub")
     """Solve one request on a rented runtime, which is always deleted afterwards."""
     archive, result = Path(archive), Path(result)
     executable = [tool] if isinstance(tool, str) else list(tool)

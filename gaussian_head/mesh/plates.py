@@ -25,7 +25,7 @@ VIEWS = (
     "top",
 )
 LABELS = (
-    ("01   /   REFERENCE", "Muse Photo", "Original framing and light"),
+    ("01   /   REFERENCE", "Reference Photo", "Original framing and light"),
     ("02   /   BASELINE", "Reference Baseline", "wrap-02 / skin-02 / hair-02-sulcus"),
     ("03   /   CANDIDATE", "GNM v4.0", "3DGS / Curvilinear Guide Mesh"),
 )

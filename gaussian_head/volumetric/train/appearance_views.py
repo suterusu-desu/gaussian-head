@@ -1,4 +1,4 @@
-"""Optional, actor-bound Muse observations for oral and chin appearance passes."""
+"""Optional, actor-bound reference observations for oral and chin appearance passes."""
 
 from __future__ import annotations
 

@@ -123,8 +123,7 @@ def run(task, *, gpu=False, timeout=1200):
         for name in (
             "PYTHONPATH",
             "PYTHONHOME",
-            "FAL_KEY",
-            "TRIPO_API_KEY",
+            "GAUSSIAN_HEAD_LEASED_CHILD",
             "WORKBENCH_LEASED_CHILD",
         ):
             env.pop(name, None)
@@ -134,6 +133,7 @@ def run(task, *, gpu=False, timeout=1200):
             env["BLENDER_USER_" + name] = str(loc)
         forward_hair_env(env)
         env.update(
+            GAUSSIAN_HEAD_CYCLES_DEVICE="optix" if gpu else "cpu",
             WORKBENCH_CYCLES_DEVICE="optix" if gpu else "cpu",
             PYTHONNOUSERSITE="1",
             PYTHONDONTWRITEBYTECODE="1",

@@ -133,7 +133,7 @@ if ($LASTEXITCODE) { throw "Study export failed" }
 if ($LASTEXITCODE) { throw "Appearance fit failed" }
 ```
 
-The opt-in bundle excludes held frames, damaged skin and broken oral intervals. Every fourth dental or jaw step uses one additional full sensor observation. Its loss is confined to the measured aperture with more weight above the projected bite, or to skin below the lower lip. Inspect the two `appearance-views.json` logs and compare held Muse views at native framing. Compare [direct performance](performance-controls.md#drive-a-head-from-another-performers-gnm-fit) against the same drive at refine before choosing an actor.
+The opt-in bundle excludes held frames, damaged skin and broken oral intervals. Every fourth dental or jaw step uses one additional full sensor observation. Its loss is confined to the measured aperture with more weight above the projected bite, or to skin below the lower lip. Inspect the two `appearance-views.json` logs and compare held reference views at native framing. Compare [direct performance](performance-controls.md#drive-a-head-from-another-performers-gnm-fit) against the same drive at refine before choosing an actor.
 
 ## Guided R29 run
 

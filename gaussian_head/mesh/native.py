@@ -266,7 +266,7 @@ def _mesh(job):
     mesh.polygons.foreach_set(
         "material_index", np.array([0, 1, 2, 1, 2, 3, 3], "i4")[tiles - 1001]
     )
-    # Use the Workbench two-sphere film profile on the real wet shell.
+    # Use the two-sphere film profile on the real wet shell.
     # GNM already has a physical dome. Do not add its height twice.
     shell = (vertex_tile == 1003) | (vertex_tile == 1005)
     current = np.empty_like(vertices)
