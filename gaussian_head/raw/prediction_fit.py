@@ -39,7 +39,8 @@ from ..fit import (
     gnm_eye_rot_to_cap_gaze_deg,
     _export_openxr_linear_adapter,
 )
-from .prediction import fit_inputs, segments
+from .iris_pose import capture_gaze
+from .prediction import fit_inputs, recenter, segments
 from .precision import anatomical_precision, build_landmark_weights, check_glr
 
 
@@ -166,12 +167,11 @@ def run(root, field, groups):
     forward = make_calibrated_forward(j, res, joints, R)
     _export_openxr_linear_adapter(conv, m, scale, R, root / "openxr68_to_gnm383.npz")
     al = np.load(root / "aligned.npz")
-    scene = np.load(root / "scene.npz")
     glr = np.load(root / "glr729_landmarks.npz")
     check_glr(glr)
     lm = glr["landmark_indices"].astype(np.int32)
     corr = corr_mod.LandmarkCorrespondences.create(indices=lm)
-    K = scene["K"][0].astype("f")
+    K = al["K"].astype("f")
     losses = face_losses.build_face_loss(gnm_np=m)
     masks = {key: m.vertex_group_mask(key) for key in m.vertex_group_names}
     with np.load(groups / "eyelid_keepabove.npz") as extra:
@@ -261,6 +261,7 @@ def run(root, field, groups):
             **deploy(e, g, R, conv),
         )
         print("Fitted", take, n, before, after, round(time.perf_counter() - t0, 1), flush=True)
+    recenter(root, lambda e, g: deploy(e, g, R, conv), capture_gaze(root))
 
 
 def held(

@@ -205,7 +205,9 @@ def gaze(rig, rgb, W, K, xy, train, yaw, workers):
 
 def register(root, folder, receipt, workers):
     import cv2
+    from .parent_pose import load_track
     from .precision import sensor_sigmas
+    from .prediction import capture_offsets
     from ..volumetric.base_rig import OfficialGNMRig
     from ..volumetric.context import AssetContext
 
@@ -222,8 +224,11 @@ def register(root, folder, receipt, workers):
     with np.load(folder / "gmr.npz") as b:
         keys, prior = b["keyframes"], b["gmr"]
     with np.load(ctx.subject) as subject:
-        basis = subject["basis"][:, lm].astype(float)
-    X = rig.V_rest_np[lm].astype(float)
+        full = subject["basis"]
+    # Landmarks and priors both see a resting face displaced from the mesh.
+    X = rig.V_rest_np[lm] + capture_offsets(root / "capture", rig.V_rest_np, full)[-1]
+    basis = full[:, lm].astype(float)
+    prior = prior - load_track(root / "capture/tracks", "stereo4")[2]
     rigid = 1 / np.sqrt(1 + (np.linalg.norm(basis, axis=(0, 2)) / 4)**2)
     if "eyelid_keepabove" not in rig.G or rig.G["eyelid_keepabove"][lm].sum() != 76:
         raise ValueError("Expected 76 GNM v4 eyelid landmarks")

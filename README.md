@@ -176,14 +176,14 @@ The [raw runner](gaussian_head/raw/pipeline.py) records completed subprocesses, 
 
 | Stages, in execution order | What to inspect |
 | --- | --- |
-| `prepare` → `observations` | Check `capture/scene.json` for recovered views and reprojection error. Inspect the footage if cameras fail or tracking loses the face. |
-| `cloud` → `rest` | Fit the free Gaussian cloud and bind it to the subject. GNM Prediction and visible lid contact initialize the articulated parent. Train the parent and build the rest field. |
+| `prepare` → `solve` | Check `capture/scene.json` for recovered views and reprojection error. Inspect the footage if cameras fail or tracking loses the face. |
+| `cloud` → `rest` | Fit the free Gaussian cloud, use it to measure the lens of the performances, and bind it to the subject. GNM Prediction and visible lid contact initialize the articulated parent. Train the parent and build the rest field. |
 | `motion` → `refine` | Register motion, train the response, measure where new Gaussians are needed and refine the denser field. |
 | `torso` → `controls` | Fit shoulder motion, appearance and independent controls. `capture.json` now describes the registered sequence. |
 | `oral` → `combine` | Calibrate the mouth, eyes, skin and hair. Reload `combined/actor.json` as the comparison point for the eye fit. |
 | `refine_eyes` → `playback` | Fit lid, lens and reflection motion. In full-head mode, `actuation` then fits live blink, gaze and smile controls. Open `final/actor.json`. Playback has a separate track. |
 
-For a second checkpoint after decoding, add `--through observations` to the `--start cameras` command. Continue with `--start cloud` after inspecting the camera solve.
+For a second checkpoint after decoding, add `--through solve` to the `--start cameras` command. Continue with `--start cloud` after inspecting the camera solve.
 
 - **Camera registration fails.** Check the orbit for cuts, repeated views, changes in expression or missing overlap. The solver needs all 240 level views before adding the vertical sweep.
 - **LiteRT fails to load.** Check which Python ran the failed stage in `history.jsonl`. Confirm that it can import `ai_edge_litert.interpreter` without borrowing packages from the other environment.

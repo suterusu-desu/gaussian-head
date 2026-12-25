@@ -64,6 +64,8 @@ def test_identity_and_motion_are_generated_inside_run(tmp_path):
     order = list(steps(data))
     assert order.index("cameras") < order.index("subject") < order.index("attach")
     assert order.index("landmarks") < order.index("prediction") < order.index("register")
+    assert order.index("solve") < order.index("lens") < order.index("observations")
+    assert order.index("cloud") < order.index("lens") < order.index("prediction")
     assert order.index("attach") < order.index("prediction") < order.index("parent")
     assert order.index("prediction") < order.index("contact") < order.index("parent")
     assert "--predicted" in steps(data)["parent"]
@@ -185,6 +187,9 @@ def test_raw_study_requires_distinct_footage_bound_to_subject(tmp_path):
     (root / "field/field.npz").write_bytes(b"rest")
     (root / "capture").mkdir()
     (root / "capture/subject.npz").write_bytes(b"subject")
+    (root / "capture/tracks").mkdir()
+    neutral = root / "capture/tracks/stereo4.npz"
+    neutral.write_bytes(b"resting expression")
     take = tmp_path / "direct.mp4"
     take.write_bytes(b"e")
     with pytest.raises(ValueError, match="distinct"):
@@ -199,3 +204,5 @@ def test_raw_study_requires_distinct_footage_bound_to_subject(tmp_path):
     _, second = sources(root, {"laugh": take})
     assert first["sha256"] == second["sha256"]
     assert first["rest_sha256"] != second["rest_sha256"]
+    neutral.write_bytes(b"another resting expression")
+    assert sources(root, {"laugh": take})[1] != second

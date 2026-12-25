@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 import torch
 
+from gaussian_head.raw import field_train
 from gaussian_head.raw.field_attach import _inside, _lid_radiance, _photo, _sample
 from gaussian_head.raw.field_cloud import _grow, read_scene, write_npz
 from gaussian_head.raw.field_delta import BlockDiagonalDeltas
@@ -163,6 +164,35 @@ def test_train_split_excludes_validation_frames_and_adjacent_pose_gradients(
         bank.e_dyn[20] = 1.0
     bank.rig_reg(0, 20).backward()
     assert not bank.e_dyn.grad[21].any()
+
+
+def test_landmark_loss_vanishes_on_the_measured_neutral_not_on_the_detector_bias():
+    from gaussian_head.volumetric.train.losses import glr729_reprojection_loss
+
+    bank = object.__new__(DatasetBank)
+    bank.has_glr, bank.take_ends = True, np.array(SplitSpec().segments)[:, 1]
+    bank.glr_rest = torch.arange(6.0)[:, None, None] * torch.tensor([0.0, 1.0, 0.0]).expand(6, 6, 3)
+    vertices = torch.tensor([[x, y, 900.0] for x in (-30.0, 30.0) for y in (-20.0, 0.0, 40.0)])
+    K, W = torch.tensor([[2000.0, 0, 360], [0, 2000, 360], [0, 0, 1]]), torch.eye(4)
+
+    def photo(row):
+        """The detector sees each take of the same neutral face displaced in its own way."""
+        uv = (vertices + bank.glr_rest[row]) @ K.T
+        return uv[:, :2] / uv[:, 2:]
+
+    bank.dyn_glr_ok = np.ones(1152, bool)
+    bank.dyn_glr_xy = torch.stack([photo(r) for r in range(5)]).repeat_interleave(
+        torch.tensor([192, 240, 240, 240, 240]), 0
+    )
+    bank.dyn_glr_sig = torch.ones(1152, 6)
+    bank.stereo_glr = {k: (photo(5)[None], torch.ones(1, 6), [True]) for k in (1, 2, 3, 4)}
+    for k, i in ((0, 0), (0, 191), (0, 192), (0, 1151), (1, 0), (4, 0)):
+        xy, sigma, rest = bank.get_glr(k, i)
+        args = vertices, W, K, torch.arange(6), torch.ones(6), xy, sigma
+        assert glr729_reprojection_loss(*args, rest=rest) < 1e-6
+        if rest.any():
+            assert glr729_reprojection_loss(*args) > 1e-4
+    assert bank.get_glr(5, 0) == (None, None, None)
 
 
 def _parent_fixture():
@@ -337,3 +367,26 @@ def test_face_cover_keeps_the_most_opaque_splat():
         rows = torch.where(model.binding == face)[0]
         kept = rows[keep[rows]]
         assert len(kept) == 1 and model.op_logit[kept] == model.op_logit[rows].max()
+
+
+def test_lining_that_comes_through_the_cheek_is_hidden_but_not_between_the_lips():
+    # A square of cheek at z = -10 facing the camera, and lips beside it.
+    v = torch.tensor([[0.0, 0, -10], [10, 0, -10], [10, 10, -10], [0, 10, -10], [20, 0, -10], [20, 10, -10]])
+    faces = torch.tensor([[0, 2, 1], [0, 3, 2], [1, 5, 4], [1, 2, 5]])
+    rig = SimpleNamespace(F=faces, tri_part=torch.tensor([base_rig.PART_SKIN] * 2 + [base_rig.PART_LIP_UPPER] * 2))
+    sock, skin = base_rig.PART_MOUTH_SOCK, base_rig.PART_SKIN
+    x = torch.tensor([[4.0, 6, -8], [6, 4, -8], [16, 5, -8], [5, 5, -9.9]])
+
+    def forward_field(e, g, W):
+        moved = x.clone()
+        moved[1:3, 2] -= 3.0 * e[0]  # the open jaw pushes these two forward
+        return moved, None, None, None, None, v, None
+
+    model = SimpleNamespace(rig=rig, part_id=torch.tensor([sock, sock, sock, skin]), forward_field=forward_field,
+                            op_logit=torch.nn.Parameter(torch.ones(4)))
+    bank = SimpleNamespace(e_dyn=torch.zeros(48, 383), g_dyn=torch.zeros(48, 2), W_dyn=torch.eye(4).expand(48, 4, 4))
+    assert field_train.hide_lining(model, bank).tolist() == []
+    bank.e_dyn[24, 0] = 1.0
+    assert field_train.hide_lining(model, bank).tolist() == [1]
+    assert model.op_logit.sigmoid()[1] < 1e-4
+    assert model.op_logit[[0, 2, 3]].tolist() == [1.0, 1.0, 1.0]

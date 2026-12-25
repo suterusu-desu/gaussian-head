@@ -18,8 +18,10 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
+from .parent_pose import load_track
 from .pipeline import _write
 from .precision import BROWS, anatomical_precision, sensor_sigmas
+from .prediction import capture_offsets
 from .supplement import describe, digest, motion_hold, read, safe_folder
 from .supplement_margin import Margins, closure_flags
 from .supplement_prediction import key_indices, prior_intrinsic, verify
@@ -66,7 +68,8 @@ class Evidence:
         return report
 
 
-def evidence(rig, folder, shape):
+def evidence(rig, folder, shape, offset):
+    """Landmarks and weights of one study. `offset` is where the detector sees a resting face, in mm."""
     with np.load(folder / "glr.npz") as archive:
         lm = archive["lm"]
         xy = archive["xy"].astype(float)
@@ -92,7 +95,7 @@ def evidence(rig, folder, shape):
     lid = visible & groups["eyelid_keepabove"][lm]
     lip = visible & (groups["upper_lip"][lm] | groups["lower_lip"][lm])
     K = np.tile(prior_intrinsic(shape).astype(float), (len(xy), 1, 1))
-    return Evidence(X, basis, K, xy, camera_weight, weight, face, lid, lip)
+    return Evidence(X + offset, basis, K, xy, camera_weight, weight, face, lid, lip)
 
 
 def refine(data, seed):
@@ -263,18 +266,19 @@ def iris(rig, rgb, xy, W, K, frames, train, hold, workers, widths):
     return dict(g=fill_gaze(frames, g, good, train, hold), gaze_valid=good, closed=closed), edges, quality
 
 
-def solve(rig, folder, clip, workers, margins_fit):
+def solve(rig, folder, clip, workers, margins_fit, rest, offset):
     rgb = np.load(folder / "raw.npy", mmap_mode="r")
     with np.load(folder / "tracked.npz") as track:
         frames, xy, margins = track["f"], track["xy"], track["margins"]
     with np.load(folder / "gmr.npz") as gmr:
         keys, prior, intrinsic = gmr["keyframes"], gmr["gmr"], gmr["K"]
-    data = evidence(rig, folder, rgb.shape[1:])
+    data = evidence(rig, folder, rgb.shape[1:], offset)
     if (len(rgb) != len(data.xy) or xy.shape != (len(rgb), 478, 2) or margins.min() < 4
             or not np.array_equal(keys, key_indices(len(rgb), clip["bucket"]))
             or not np.array_equal(intrinsic, data.K[0])
             or prior.shape != (len(keys), 383) or not np.isfinite(prior).all()):
         raise ValueError(f"Inconsistent observations in {clip['id']}")
+    prior = prior - rest
     if clip["bucket"] == "orbit":
         result = orbit(data, keys, prior)
         result["arc_error_degrees"] = check_arc(folder, result)
@@ -320,13 +324,16 @@ def register(root, entries, work, workers, binding):
     rig.B_exp_np = rig.B_exp.reshape(383, -1, 3).numpy()
 
     margins_fit = Margins(rig)
+    # Landmarks and priors both see a resting face displaced from the mesh.
+    rest = load_track(root / "capture/tracks", "stereo4")[2]
+    offset = capture_offsets(root / "capture", rig.V_rest_np, rig.B_exp_np)[-1]
     rows = []
     with TemporaryDirectory(dir=root, prefix="register-") as temp:
         for clip in entries:
             folder = work / clip["id"]
             out = Path(temp) / clip["id"]
             out.mkdir()
-            result = solve(rig, folder, clip, workers, margins_fit)
+            result = solve(rig, folder, clip, workers, margins_fit, rest, offset)
             np.savez(out / "registration.npz", **result, source_sha256=clip["sha256"],
                      rest_sha256=binding["rest_sha256"], prediction_sha256=digest(folder / "gmr.json"))
             try:

@@ -139,10 +139,13 @@ The build writes source hashes in `inputs.json`, local paths in
 | Stages in order | Result |
 |---|---|
 | prepare, cameras, detect, stereo, subject, solve | Decoded RGB, fractional mattes, joint orbit bundle, identity, expression cameras and held-view indices |
+| cloud | Free-space SH3 cloud of the neutral head |
+| lens | Focal length and distance of the cameras of the performances and the gaze clip, measured by rendering the cloud on resting frames |
 | landmarks, timing, observations | GLR v4 landmarks with uncertainty, forward motion, eyelid and lip contours, reflected highlights |
-| cloud, attach | Free-space SH3 cloud, resampled moving regions, anisotropic hair and neck attachment |
+| attach | Resampled moving regions, anisotropic hair and neck attachment |
+| prediction | Camera-conditioned GMR at regular and high-speed keyframes, multiview and temporal fits relative to the measured resting face, OpenXR mapping |
 | supplement (optional) | Register the additional native exposures against this subject and field, with separate training and evaluation rows |
-| prediction, contact | Camera-conditioned GMR at regular and high-speed keyframes, multiview and temporal fits, OpenXR mapping and contact at measured lid margins |
+| contact | Eyelid contact at the measured lid margins |
 | parent, tables, rest | Articulated parent initialized by these tracks, camera and pose tables, canonical rest field |
 | motion, register, registered | Matched full-resolution renders, render-to-image flow and corrected tracks |
 | response, density, refine | Temporal response fitting, measured coverage and transfer to the dense field |
@@ -160,6 +163,30 @@ are off by default because they made held-out views worse on a full-head
 capture: `--view-ratio` limits how many splats may change color with the view,
 `--random-backdrop` fits soft mattes over changing colors, and `--normal-axis`
 aligns the normals of neighboring surface splats in `parent`.
+
+`lens` exists because the performances are separate clips. `solve` can only
+give them the focal length of the level orbit, and a clip filmed from nearer
+then gets ears, neck and hair that are too large and a jaw that is too wide.
+The gaze clip is treated the same way. The step prints the measured focal length
+and the value each take gives alone. Takes that disagree by much more than 0.1
+were not filmed with one lens. Compare the result with the focal lengths that
+`cameras` printed for the vertical orbit and the sweeps, which move the camera
+and so measure their own. The step replaces the cameras in `capture/aligned.npz`
+and `capture/fit4.npz`, keeps the solved ones there as `solved_W` and
+`solved_K`, and can be repeated. To give the measured lens to a run from before
+this step existed, start it at `lens` and rebuild every later stage.
+
+The gaze of the performances comes from the irises in the photographs, measured
+against the corners of the eyes. The landmark fit alone turned the eyes by about
+8 degrees at rest and ran to the end of their travel in one take. Training then
+paints a second iris on the white of the eye, and it shows as soon as the eyes
+turn. Zero is the look of the neutral orbit. In far sideways looks the bound actor
+still shows a grey eye white, because a splat keeps the one color that it has
+beside the lids.
+
+The binding pass of `parent` ends by hiding splats of the mouth lining that come
+through the cheek in one of the takes. A wide open jaw stretches the skin over
+them, and each one shows as a dark dot beside the mouth. The log says how many.
 
 The upper end of the jaw control is calibrated on the articulated head.
 When a broad smile closes the lower arch excessively at full opening, the
@@ -209,6 +236,19 @@ binding has completed. Continue at `tables`.
 & $py -m gaussian_head.raw $manifest --gnm-python $pred --out $run --start parent --through parent --parent-pass expression
 ```
 
+Check that the parent still shows the same person before training further.
+PSNR, SSIM and LPIPS do not notice a jaw that is 3% too wide.
+
+```powershell
+& $py -m gaussian_head.raw.identity "$run\actor.json" "$run\capture" "$run\field\stage2.pt" --mesh-tflite "$work\face_landmarks_detector.tflite" --out "$run\identity"
+```
+
+It fails when calm frames move the face by more than 1 mm on average, when
+the jaw width differs by more than 2% from the photographs, or when more than
+4% of the frames have dark specks on the skin. `identity.json` holds the
+measurements and `identity.jpg` shows whole photographs next to the renders.
+Look at the picture even when the numbers pass.
+
 The appearance stage can likewise run one pass at a time. With the
 [README variables](../README.md#2-set-up-the-two-python-environments),
 use the following loop in place of the ordinary appearance stage. Resume
@@ -255,7 +295,7 @@ from the original high-resolution art when generating studies.
 | `--arch` | Hold a wide laugh, with tongue low, chin lifted and premolars visible. Look up from about 30° below the eyes and move across the face. |
 | `--arch-side` | Hold the same expression in a separate low arc. Start near a 50° three-quarter view and move toward the front. Return through the same angles in the last 60 frames. |
 
-Registration can start once `attach` finishes. Run the calibration itself
+Registration can start once `prediction` finishes. Run the calibration itself
 after the final primary actor is available. Omit flags for missing studies.
 For the optional upper arch, include `--joy` and **both** dental videos.
 Keep the original set of flags and paths on resumption.

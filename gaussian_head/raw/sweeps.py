@@ -1,6 +1,6 @@
 """Measure optional native-resolution expression and gaze studies directly from video.
 
-Run after 'attach'. These measurements can only extend the current raw build.
+Run after 'prediction'. These measurements can only extend the current raw build.
 Camera, expression, and iris calibration are recomputed for its own head.
 """
 
@@ -70,6 +70,7 @@ def sources(root, videos):
         sha256=hashes,
         rest_sha256=file_sha256(root / "field/field.npz"),
         subject_sha256=file_sha256(root / "capture/subject.npz"),
+        neutral_sha256=file_sha256(root / "capture/tracks/stereo4.npz"),
     )
     return data["mesh_tflite"], receipt
 

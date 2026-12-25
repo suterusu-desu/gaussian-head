@@ -74,10 +74,11 @@ def test_contact_archive_cannot_bind_to_changed_sources(tmp_path):
     measure.mkdir()
     source, obs = tracks / "stereo1.npz", measure / "held1.npz"
     for k, size in enumerate((192, 240, 240, 240, 240), 1):
-        np.savez(tracks / f"temporal{k}.npz", e=np.zeros((size, 383)), g=np.zeros((size, 2)))
+        np.savez(tracks / f"temporal{k}.npz", e=np.zeros((size, 383)), g=np.zeros((size, 2)), rest_e=np.zeros(383))
     for k in range(1, 5):
         count = 81 if k == 4 else 1
-        np.savez(tracks / f"stereo{k}.npz", e=np.full((count, 383), k, "f"), g=np.full((count, 2), k))
+        np.savez(tracks / f"stereo{k}.npz", e=np.full((count, 383), k, "f"), g=np.full((count, 2), k),
+                 rest_e=np.zeros(383))
     for k in range(5):
         count = 3 if k else 1152
         tag = f"held{k}" if k else "observations"
@@ -95,6 +96,7 @@ def test_contact_archive_cannot_bind_to_changed_sources(tmp_path):
         np.testing.assert_array_equal(data["g"], old["g"])
         np.testing.assert_array_equal(np.flatnonzero(data["measured_margins"]), [401, 403, 1152, 1153, 1154])
         assert "measured_margins" not in old
+        assert "neutral" in data
     np.savez(tracks / "temporal1.npz", e=0)
     with pytest.raises(ValueError, match="Different measurements"):
         moving_upper(capture)

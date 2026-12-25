@@ -121,6 +121,9 @@ def calibrated_registration(ctx, cap, render_driver, flow, predictions, output, 
     predicted, gaze = cap.prediction_seeds(predictions)
     with np.load(cap.driver, allow_pickle=False) as driver:
         measured = driver.get("measured_margins")
+        if measured is not None and "neutral" not in driver:
+            raise ValueError("The driver has no resting correction. "
+                             "Run the prediction, contact, parent and motion stages again")
     # An explicitly replaced performance has its own aperture and basis.
     if measured is not None:
         for take, _ in predictions:

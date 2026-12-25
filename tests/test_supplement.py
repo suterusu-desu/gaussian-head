@@ -106,6 +106,31 @@ def test_orbit_withheld_priors_and_moving_features_cannot_drive_training():
     np.testing.assert_array_equal(result["e"][:, 1:], 0)
 
 
+def test_study_codes_start_from_the_measured_neutral(tmp_path):
+    from collections import defaultdict
+    from types import SimpleNamespace
+
+    from gaussian_head.raw.supplement_fit import evidence, refine
+
+    small, W = fixture(np.zeros(1), np.zeros(1))
+    ids = np.arange(729)
+    groups = defaultdict(lambda: np.zeros(729, bool))
+    groups["eyelid_keepabove"] = ids < 76
+    groups["middle_brow_region"] = (ids >= 76) & (ids < 109)
+    X = np.random.default_rng(0).uniform([-31, -18, -77], [42, 75, -34], size=(729, 3))
+    basis = np.zeros((383, 729, 3))
+    basis[0, 500:, 1] = 3
+    rig = SimpleNamespace(V_rest_np=X, B_exp_np=basis, G=groups)
+    rest, truth = np.zeros(383), np.zeros(383)
+    rest[0], truth[0] = 1.2, 0.5
+    xy = project(W, X[None] + (rest + truth)[0] * basis[0], small.K)
+    np.savez(tmp_path / "glr.npz", lm=ids, xy=xy, sigma=np.ones(xy.shape[:2]))
+    found = refine(evidence(rig, tmp_path, (720, 720, 3), rest[0] * basis[0]), 0 * rest)
+    np.testing.assert_allclose(found, truth, atol=0.02)
+    biased = refine(evidence(rig, tmp_path, (720, 720, 3), 0.0), rest)
+    np.testing.assert_allclose(biased, rest + truth, atol=0.02)
+
+
 def test_moving_performance_uses_each_exposures_own_pose():
     frames = np.arange(0, 120, 4)
     strength = np.sin(frames / 20.0)
@@ -162,6 +187,9 @@ def test_resume_checks_source_subject_registration_and_rgb(tmp_path):
     subject = root / "capture/subject.npz"
     subject.write_bytes(b"subject")
     (root / "field/field.npz").write_bytes(b"field")
+    neutral = root / "capture/tracks/stereo4.npz"
+    neutral.parent.mkdir()
+    neutral.write_bytes(b"resting expression")
     binding = s.binding(root, config)
     folder = root / "supplement/trial"
     folder.mkdir(parents=True)
@@ -176,7 +204,7 @@ def test_resume_checks_source_subject_registration_and_rgb(tmp_path):
     row = s.describe(folder, clip, binding["rest_sha256"])
     pipeline._write(folder.parent / "manifest.json", dict(**binding, clips=[row]))
     assert s.validate(root)["clips"][0]["train"] == 2
-    for file in (subject, folder / "raw.npy", folder / "registration.npz", source, tmp_path / "test.mp4"):
+    for file in (subject, neutral, folder / "raw.npy", folder / "registration.npz", source, tmp_path / "test.mp4"):
         before = file.read_bytes()
         file.write_bytes(before + b" ")
         with pytest.raises(ValueError):

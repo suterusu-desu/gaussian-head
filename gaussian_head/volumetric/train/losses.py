@@ -236,9 +236,16 @@ def glr729_reprojection_loss(
     target_xy: torch.Tensor,
     target_sig: torch.Tensor,
     res: float = 720.0,
+    *,
+    rest: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Inverse-sigma weighted Huber reprojection loss on exact 729-vertex landmarks."""
+    """Inverse-sigma weighted Huber reprojection loss on exact 729-vertex landmarks.
+
+    `rest` is where the detector sees each landmark of a resting face, relative to the mesh, in mm.
+    """
     pts = V_def[lm_idx]
+    if rest is not None:
+        pts = pts + rest
     pc = (W[:3, :3] @ pts.T).T + W[:3, 3]
     z = pc[:, 2:3].clamp_min(10.0)
     uv = (K @ pc.T).T[:, :2] / z

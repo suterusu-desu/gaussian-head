@@ -11,7 +11,7 @@ import numpy as np
 
 from ..volumetric.train.capture import RegisteredCapture
 from ..volumetric.train.data import SplitSpec
-from .parent_pose import closed_upper, moving_upper
+from .parent_pose import closed_upper, load_track, moving_upper
 from .prediction import segments
 
 
@@ -78,8 +78,7 @@ def drivers(root, source):
     else:
 
         def read(name):
-            with np.load(tracks / (name + ".npz")) as q:
-                return np.column_stack((q["e"], q["g"]))
+            return np.column_stack(load_track(tracks, name)[:2])
 
         values = [read(f"temporal{k}") for k, _, _ in segments()]
         holds = [read(f"stereo{k}") for k in range(1, 5)]
@@ -104,6 +103,7 @@ def drivers(root, source):
         start = len(dynamic)
         measured[start:start + len(lookup[1]["index"])] = True
         extras["measured_margins"] = measured
+        extras["neutral"] = "measured"
     np.savez(result, e=u[:, :383], g=u[:, 383:], W=W, K=K, **extras)
     return result
 

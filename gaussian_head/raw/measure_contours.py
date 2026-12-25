@@ -618,9 +618,10 @@ def observations(root, gnm_model, groups, scene=None, subject=None, split=None):
     with np.load(root / "features.npz") as features:
         points = features["xy"]
     with np.load(root / "aligned.npz") as aligned:
-        cam = aligned["W"]
-    with np.load(scene or root / "scene.npz") as calibrated_scene:
-        K = calibrated_scene["K"][0]
+        cam, K = aligned["W"], aligned.get("K")
+    if K is None:
+        with np.load(scene or root / "scene.npz") as calibrated_scene:
+            K = calibrated_scene["K"][0]
     with np.load(subject or root / "subject.npz") as identity:
         rest = identity["v"]
     if (

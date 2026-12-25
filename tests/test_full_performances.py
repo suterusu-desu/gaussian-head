@@ -59,7 +59,7 @@ def test_raw_manifest_dispatch():
     assert "--supplement-root" not in base["response"]
     extra = steps(dict(data, full_head=True, surface_guide="neutral.npz", supplement="takes.json"))
     assert "--guided-surface" in extra["attach"] and "neutral.npz" in extra["subject"]
-    assert list(extra).index("attach") < list(extra).index("supplement") < list(extra).index("response")
+    assert list(extra).index("prediction") < list(extra).index("supplement") < list(extra).index("parent")
     for stage in ("response", "refine"):
         assert "--supplement-root" in extra[stage]
 

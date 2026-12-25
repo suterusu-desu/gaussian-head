@@ -14,6 +14,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from ...raw.prediction import landmark_offsets, resting_frames
 from ..base_rig import OfficialGNMRig, rodrigues, upper_basis
 from ..context import AssetContext
 from ..raster import T as _to_tensor
@@ -91,6 +92,17 @@ def register_temporal_tracks(
     A_cnt = len(candidates)
     B0 = B[:, idx].reshape(383, -1).contiguous()
     V = r.V_rest[idx]
+
+    # The detector and the mesh place a landmark differently, which must not bend the face.
+    fitted, cuts = np.asarray(seq.raw["e"]), [(k, a, b) for k, (a, b) in enumerate(seq.split.segments)]
+    points = r.V_rest_np[p] + np.einsum("nk,kva->nva", fitted, B[:, p].cpu().numpy())
+    n = len(fitted)
+    offsets = landmark_offsets(points, seq.wpi[:n], seq.kpi[:n], seq.xy[:n], seq.sigma[:n],
+                               resting_frames(fitted, B.cpu().numpy()), cuts)
+    takes = np.full(N, len(cuts))
+    for k, a, b in cuts:
+        takes[a:b] = k
+    landmark_rest = T(offsets[takes])
 
     g0 = sg.copy()
     m = seq.observed
@@ -231,7 +243,7 @@ def register_temporal_tracks(
         iris = proj(cornea(g), W)
         lid = pix[:, A_cnt : A_cnt + eyes.size].reshape(N, 4, -1, 2)
         lip = pix[:, A_cnt + eyes.size :].reshape(N, 2, -1, 2)
-        d = (pix[:, : len(p)] - fs) / cpx[:, None, None]
+        d = (proj(V3[:, : len(p)] + landmark_rest, W) - fs) / cpx[:, None, None]
         tmpl = (pix[:, :A_cnt] - track) / cpx[:, None, None]
         photo = (_rho(tmpl, 0.6) * quality[:, :, None]).sum() / quality.sum().clamp_min(1.0)
         lm = (_rho(d, 0.6) * wglr[:, :, None]).sum() / wglr.sum()

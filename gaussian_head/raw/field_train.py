@@ -7,8 +7,11 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F_nn
+from scipy.spatial import cKDTree
 
-from ..volumetric.base_rig import OfficialGNMRig, quat_to_rotmat, PART_HAIR, PART_SKIN, PART_MOUTH_SOCK, PART_TONGUE
+from ..volumetric.base_rig import (
+    OfficialGNMRig, quat_to_rotmat, PART_HAIR, PART_LIP_LOWER, PART_LIP_UPPER, PART_MOUTH_SOCK, PART_SKIN, PART_TONGUE,
+)
 from ..volumetric.context import file_sha256
 from ..volumetric.raster import ensure_gsplat
 from ..volumetric.train.backing import local_plate, plate_color, soft_matte
@@ -23,6 +26,7 @@ from .field_model import SurfHeadAvatar
 from .field_delta import BlockDiagonalDeltas
 from .field_densify import BindingDensifier
 from .precision import sensor_sigmas
+from .prediction import capture_offsets
 
 class FittingRig(OfficialGNMRig):
     """Differentiable lid and lip clearance penalties for pose fitting."""
@@ -105,6 +109,7 @@ class DatasetBank:
             raise ValueError("Measured closure requires GNM Prediction poses")
         self.closure_hash = file_sha256(data / "tracks/closure.npz") if closure else None
         self.contact_rows = {}
+        self.data = Path(data)
         if closure:
             with np.load(data / "tracks/closure.npz") as contact:
                 self.contact_rows = {int(row): j for j, row in enumerate(contact["frames"])}
@@ -114,6 +119,7 @@ class DatasetBank:
         self.neutral_ids=split.neutral_train()
         self.dyn_check=split.dyn_check()
         self.dyn_ids=np.flatnonzero(~self.dyn_check)
+        self.take_ends=np.array(split.segments)[:,1]
         with np.load(data/'scene.npz') as scene:
             W,K=scene['W'],scene['K']
         if K.ndim==2:
@@ -214,19 +220,27 @@ class DatasetBank:
                   + ', '.join(f's{k}={int(self.stereo_glr[k][2].sum())}' for k in (1, 2, 3, 4)), flush=True)
 
     def get_glr(self, k: int, idx: int):
+        """Detected landmarks, their error, and where the detector sees a resting face relative to the mesh."""
         if not self.has_glr or k == 5:
-            return None, None
+            return None, None, None
+        # One offset for each of the five takes and a last one for the studies.
+        rest = self.glr_rest[-1 if k else int(np.searchsorted(self.take_ends, idx, side='right'))]
         if k == 0:
             if not self.dyn_glr_ok[idx]:
-                return None, None
-            return self.dyn_glr_xy[idx], self.dyn_glr_sig[idx]
+                return None, None, None
+            return self.dyn_glr_xy[idx], self.dyn_glr_sig[idx], rest
         xy, sig, ok = self.stereo_glr[k]
         if idx >= len(ok) or not ok[idx]:
-            return None, None
-        return xy[idx], sig[idx]
+            return None, None, None
+        return xy[idx], sig[idx], rest
 
     @torch.no_grad()
     def bind_closure(self, rig):
+        """Measure on this rig what the poses are held to: detected landmarks and closed lids."""
+        if self.has_glr:
+            basis = rig.B_exp.reshape(383, -1, 3).cpu().numpy()
+            self.glr_rest = torch.as_tensor(capture_offsets(self.data, rig.V_rest_np, basis),
+                                            dtype=torch.float32, device=self.dev)
         if self.closure_hash is None:
             return
         vertices = rig.forward(self.stereo_e_init[1], self.stereo_g_init[1])[0]
@@ -375,9 +389,9 @@ def align_poses(model,bank,steps,*,polish):
             loss=photo_loss(out["rgb"],tgt,roi)+bank.rig_reg(k,idx,out["V_def"])
             loss=loss+(.01 if polish else .015)*rig.eyeball_collision_loss(out["V_def"])
             if polish: loss=loss+.004*rig.sticky_lips_loss(out["V_def"])
-            xy,sig=bank.get_glr(k,idx)
+            xy,sig,rest=bank.get_glr(k,idx)
             if xy is not None:
-                loss=loss+(1.5 if polish else 3.)*glr729_reprojection_loss(out["V_def"],W,K,bank.lm_idx,lm_w,xy,sig)
+                loss=loss+(1.5 if polish else 3.)*glr729_reprojection_loss(out["V_def"],W,K,bank.lm_idx,lm_w,xy,sig,rest=rest)
             (loss*.25).backward()
             total+=loss.item()
         opt.step()
@@ -385,6 +399,30 @@ def align_poses(model,bank,steps,*,polish):
             if not np.isfinite(total): raise RuntimeError("Nonfinite alignment loss")
             print("pose",step,"/",steps,"loss",round(total/len(batch),6),"seconds",round(time.monotonic()-start,1),flush=True)
     for p in model.parameters(): p.requires_grad_(True)
+
+@torch.no_grad()
+def hide_lining(model, bank, every=12, reach=5.0):
+    """Clear the splats of the mouth lining that come out through the skin in some take.
+
+    The lining lies a few mm under the cheek. A wide open jaw stretches the cheek
+    over it, and a splat that comes through is a dark dot beside the mouth.
+    """
+    rig = model.rig
+    ids = torch.nonzero(model.part_id == PART_MOUTH_SOCK)[:, 0]
+    outer = torch.nonzero(torch.isin(rig.tri_part, rig.tri_part.new_tensor([PART_SKIN, PART_LIP_UPPER, PART_LIP_LOWER])))[:, 0]
+    skin = rig.tri_part[outer] == PART_SKIN  # between the lips the lining may be seen
+    through = torch.zeros(len(ids), dtype=torch.bool, device=ids.device)
+    for j in range(0, len(bank.e_dyn), every):
+        x, *_, vertices, _ = model.forward_field(bank.e_dyn[j], bank.g_dyn[j], bank.W_dyn[j])
+        a, b, c = vertices[rig.F[outer]].unbind(1)
+        middle, normal = (a + b + c) / 3.0, F_nn.normalize(torch.linalg.cross(b - a, c - a), dim=1)
+        distance, near = cKDTree(middle.cpu().numpy()).query(x[ids].cpu().numpy(), workers=-1)
+        near = torch.as_tensor(near, device=ids.device)
+        height = ((x[ids] - middle[near]) * normal[near]).sum(1)
+        through |= skin[near] & (height > 0.0) & torch.as_tensor(distance < reach, device=ids.device)
+    model.op_logit[ids[through]] = -12.0
+    print(f"Hid {int(through.sum())} of {len(ids)} splats of the mouth lining that came through the skin", flush=True)
+    return ids[through]
 
 def error_guide(model, bank, budget, steps, seed=12001):
     """An error volume in the rest pose, each part carried by its nearest splat's triangle."""
@@ -474,9 +512,9 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
             l_p = view_loss(out, tgt, roi, model.bg, matte, refinement, late)
             regs = model.regularization_losses(out, use_dist=use_dist, use_normal=use_norm)
             l_r = sum(regs.values()) + bank.rig_reg(k, idx, out['V_def']) + 0.015 * rig.eyeball_collision_loss(out['V_def'])
-            g_xy, g_sig = bank.get_glr(k, idx)
+            g_xy, g_sig, rest = bank.get_glr(k, idx)
             if g_xy is not None:
-                l_r = l_r + 1.5 * glr729_reprojection_loss(out['V_def'], W, K, bank.lm_idx, lm_w, g_xy, g_sig)
+                l_r = l_r + 1.5 * glr729_reprojection_loss(out['V_def'], W, K, bank.lm_idx, lm_w, g_xy, g_sig, rest=rest)
             ((l_p + l_r) * 0.25).backward()
             densifier.accumulate(out['meta'], 720, grad_scale=4.0)
             if step <= 1200:
@@ -595,9 +633,9 @@ def train_expression(model,bank,total_steps,additional=None,refinement=PLAIN):
             l_r = sum(regs.values()) + out['delta_reg'] + bank.rig_reg(k, idx, out['V_def'])
             if k != 5:
                 l_r = l_r + 0.01 * rig.eyeball_collision_loss(out['V_def']) + 0.003 * rig.sticky_lips_loss(out['V_def'])
-                g_xy, g_sig = bank.get_glr(k, idx)
+                g_xy, g_sig, rest = bank.get_glr(k, idx)
                 if g_xy is not None:
-                    l_r = l_r + 1.0 * glr729_reprojection_loss(out['V_def'], W, K, bank.lm_idx, lm_w, g_xy, g_sig)
+                    l_r = l_r + 1.0 * glr729_reprojection_loss(out['V_def'], W, K, bank.lm_idx, lm_w, g_xy, g_sig, rest=rest)
             ((l_p + l_r) * 0.25).backward()
             sp += l_p.item() * 0.25
             sr += l_r.item() * 0.25
@@ -661,6 +699,7 @@ def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False
     else:
         align_poses(model,bank,align,polish=False)
         train_binding(model,bank,stage1,error_budget=error_budget,splat_budget=splat_budget,refinement=refinement)
+        hide_lining(model, bank)
         _save(first,model,bank)
         if binding_only:
             return

@@ -74,7 +74,7 @@ def test_registration_retains_exact_held_ids(tmp_path):
 
     observation("observations", np.arange(1152))
     for i, n in enumerate([192, 240, 240, 240, 240], 1):
-        np.savez(tracks / f"temporal{i}.npz", e=np.full((n, 383), i), g=np.zeros((n, 2)))
+        np.savez(tracks / f"temporal{i}.npz", e=np.full((n, 383), i), g=np.zeros((n, 2)), rest_e=np.zeros(383))
     for i in range(1, 5):
         observation(f"held{i}", np.array([0, 3, 8]))
         count = 9 if i == 4 else 1
@@ -82,6 +82,7 @@ def test_registration_retains_exact_held_ids(tmp_path):
             tracks / f"stereo{i}.npz",
             e=np.full((count, 383), i),
             g=np.repeat(np.arange(count)[:, None], 2, axis=1),
+            rest_e=np.zeros(383),
         )
     with np.load(drivers(tmp_path, "predicted")) as data:
         assert data["W"].shape == (1164, 4, 4)

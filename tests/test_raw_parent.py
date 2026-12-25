@@ -10,7 +10,7 @@ def write_pose(path, n, label):
     e = np.zeros((n, 383), dtype="f")
     e[:, 0] = label
     g = np.column_stack((np.arange(n), np.full(n, label))).astype("f")
-    np.savez(path, e=e, g=g)
+    np.savez(path, e=e, g=g, rest_e=np.zeros(383))
 
 
 def test_all_predictions_follow_the_actual_samples_and_fail_closed(tmp_path):
@@ -35,6 +35,10 @@ def test_all_predictions_follow_the_actual_samples_and_fail_closed(tmp_path):
         predicted_poses(tmp_path)
     write_pose(folder / "stereo4.npz", 81, np.nan)
     with pytest.raises(ValueError, match="Nonfinite"):
+        predicted_poses(tmp_path)
+    # A fit from before the resting correction must not join corrected ones.
+    np.savez(folder / "temporal3.npz", e=np.zeros((240, 383)), g=np.zeros((240, 2)))
+    with pytest.raises(ValueError, match="no resting correction"):
         predicted_poses(tmp_path)
 
 

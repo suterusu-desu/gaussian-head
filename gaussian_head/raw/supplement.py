@@ -260,8 +260,10 @@ def binding(root, data):
             or ctx.gnm_model != Path(data["gnm_model"]) or ctx.vertex_groups_dir != Path(data["vertex_groups_dir"])):
         raise ValueError("Supplement requires the primary subject, personalized field and GNM model")
     policy = supervision(data["supplement"])
-    return dict(**({"supervision": policy} if policy else {}), version=2, inputs_sha256=digest(root / "inputs.json"), source_sha256=digest(Path(data["supplement"])),
+    # Version 3 registers against the resting expression measured by the prediction stage.
+    return dict(**({"supervision": policy} if policy else {}), version=3, inputs_sha256=digest(root / "inputs.json"), source_sha256=digest(Path(data["supplement"])),
                 subject_sha256=digest(ctx.subject), rest_sha256=digest(ctx.rest_mesh),
+                neutral_sha256=digest(root / "capture/tracks/stereo4.npz"),
                 mesh_sha256=digest(Path(data["mesh_tflite"])))
 
 

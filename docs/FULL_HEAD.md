@@ -53,11 +53,11 @@ foreach ($clip in $clips) {
 @{fps=24; clips=$clips} | ConvertTo-Json -Depth 4 | Out-File -FilePath clips.json -Encoding utf8 -NoClobber
 ```
 
-Run the [ordinary reconstruction](../README.md#4-reconstruct-the-actor) from the repository. Allow extra disk space for native RGB and time for CPU landmark and pose inference. With a study manifest, the runner adds `supplement` after `attach`. To run or resume that stage separately, use a run directory with a completed attachment.
+Run the [ordinary reconstruction](../README.md#4-reconstruct-the-actor) from the repository. Allow extra disk space for native RGB and time for CPU landmark and pose inference. With a study manifest, the runner adds `supplement` after `prediction`, which measures the resting face that every registration needs. To run or resume that stage separately, use a run directory with completed predictions.
 
 ```powershell
 & $py -m gaussian_head.raw $manifest --out $run --gnm-python $pred --start supplement --through supplement
-& $py -m gaussian_head.raw $manifest --out $run --gnm-python $pred --start prediction
+& $py -m gaussian_head.raw $manifest --out $run --gnm-python $pred --start contact
 ```
 
 Check `supplement/manifest.json` for train, held and rejected counts. Each clip's `registration.npz` maps the sampled rows back to the original frame numbers in `f`. Keep the original files and their paths intact. The subject, rest geometry, source, registrations and RGB are verified on reuse. A different guide, camera set or source needs a new run.

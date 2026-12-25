@@ -9,10 +9,19 @@ from ..volumetric.context import file_sha256
 from .prediction import segments
 
 
+def load_track(folder, name):
+    """One prediction fit. A fit from before the resting correction still bends the neutral face."""
+    path = Path(folder) / (name + ".npz")
+    with np.load(path, allow_pickle=False) as track:
+        if "rest_e" not in track:
+            raise ValueError(f"{path} has no resting correction. "
+                             "Run gaussian_head.raw.prediction again with --only fit, then the later stages")
+        return track["e"], track["g"], track["rest_e"]
+
+
 def _track(folder, name, count):
     path = folder / (name + ".npz")
-    with np.load(path, allow_pickle=False) as track:
-        e, g = track["e"].astype("f"), track["g"].astype("f")
+    e, g = (values.astype("f") for values in load_track(folder, name)[:2])
     if e.shape != (count, 383) or g.shape != (count, 2):
         raise ValueError(f"Invalid GNM prediction dimensions in {path}")
     if not np.isfinite(e).all() or not np.isfinite(g).all():
