@@ -38,6 +38,15 @@ gnm-fit = [
     "optax>=0.2",
     "scipy>=1.12",
 ]
+mesh = [
+    "embreex>=2.17",
+    "opencv-python-headless>=4.10",
+    "av>=14",
+    "OpenEXR>=3.3,<4",
+]
+hair = [
+    "gaussian-hair>=0.2",
+]
 dev = [
     "pytest>=8",
     "opencv-python-headless>=4.10",

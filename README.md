@@ -1,6 +1,6 @@
 # Gaussian Head
 
-Build a controllable **3D Gaussian head from eleven videos of one person**. The reconstruction estimates cameras and identity, learns a volumetric field, and fits facial movement and appearance. [Google GNM Head v4 and GNM Prediction](https://github.com/google/GNM) supply anatomy and offline motion estimates. The native CUDA renderer drives the trained head from controls or a registered performance.
+Build controllable **GNM v4 heads** — both **relightable volumetric 3DGS faces** (`gaussian_head.volumetric`) and **fitted GNM v4 meshes with optical skin/eye/lip lookdev and refitted expressions** (`gaussian_head.mesh`) — on top of [`gaussian-capture`](../gaussian-capture) calibrated multi-view `splat-bundle` reconstructions. [Google GNM Head v4 and GNM Prediction](https://github.com/google/GNM) supply anatomy and offline motion estimates. The native CUDA renderer drives the trained head from controls or a registered performance.
 
 **Start here for raw video.** This walkthrough ends with a head you can orbit, pose and compare with the original footage in [Gaussian Studio](docs/VOLUMETRIC_STUDIO.md). The repository includes the pipeline and synthetic tests. Supply your own clips and the public models below. No previous actor, fitted cameras or subject checkpoint is required.
 
