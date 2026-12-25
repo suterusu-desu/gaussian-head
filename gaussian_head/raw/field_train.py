@@ -8,14 +8,17 @@ import numpy as np
 import torch
 import torch.nn.functional as F_nn
 
-from ..volumetric.base_rig import OfficialGNMRig, PART_HAIR, PART_SKIN, PART_MOUTH_SOCK, PART_TONGUE
+from ..volumetric.base_rig import OfficialGNMRig, quat_to_rotmat, PART_HAIR, PART_SKIN, PART_MOUTH_SOCK, PART_TONGUE
 from ..volumetric.context import file_sha256
 from ..volumetric.raster import ensure_gsplat
+from ..volumetric.train.backing import local_plate, plate_color, soft_matte
 from ..volumetric.train.data import SplitSpec
 from ..volumetric.train.error_volume import ErrorGuide, ErrorVolume
 from ..volumetric.train.losses import (
-    build_glr_landmark_weights, fullres_dssim, glr729_reprojection_loss, sobel_edge_loss,
+    PLAIN, FeatureLoss, ViewGate, build_glr_landmark_weights, fullres_dssim, glr729_reprojection_loss,
+    hold_views, matte_loss, over_backdrop, random_backdrop, sobel_edge_loss,
 )
+from ..volumetric.train.normal_axis import axis_loss, camera_visibility, neighbor_graph
 from .field_model import SurfHeadAvatar
 from .field_delta import BlockDiagonalDeltas
 from .field_densify import BindingDensifier
@@ -58,6 +61,19 @@ def photo_loss(pred: torch.Tensor, target: torch.Tensor, roi_slice=None) -> torc
         l_roi = 0.8 * (pr - tr).abs().mean() + 0.2 * fullres_dssim(pr, tr) + 0.08 * sobel_edge_loss(pr, tr)
         return 0.65 * l_rgb + 0.35 * l_roi
     return l_rgb + 0.04 * sobel_edge_loss(pred, target)
+
+def view_loss(out, target, roi, background, matte=None, refinement=PLAIN, features=None):
+    """Photometric loss of one view, on a random backdrop where the photograph's coverage is known."""
+    pred, loss = out['rgb'], 0.
+    if matte is not None:
+        coverage, trust = matte
+        alpha = out['alpha'][..., None]
+        loss = refinement.backdrop * matte_loss(alpha, coverage, trust)
+        new = random_backdrop(background, trust)
+        pred, target = over_backdrop(pred, alpha, background, new), over_backdrop(target, coverage, background, new)
+    if features is not None:
+        loss = loss + refinement.perceptual * features(pred, target)
+    return loss + photo_loss(pred, target, roi)
 
 def make_roi_box(xy_478: np.ndarray, mode: str, res: int = 720):
     """Build clean tight eye or mouth crop slice from MediaPipe 478 landmarks."""
@@ -103,6 +119,8 @@ class DatasetBank:
         if K.ndim==2:
             K=np.tile(K,(len(W),1,1))
         self.main = np.load(data / 'training.npy', 'r')  # (1152 + 361, 720, 720, 3)
+        self.photos = {k: np.load(data / name, 'r') for k, name in
+                       [(5, 'neutral.npy'), *((k, f'raw{k}.npy') for k in (1, 2, 3, 4))] if (data / name).is_file()}
         self.xy_dyn = np.load(data / 'features.npz')['xy']
         self.full_head = (data / 'full_head.json').is_file()
         if self.full_head:
@@ -272,6 +290,19 @@ class DatasetBank:
             return self.stereo_e[k], self.stereo_g[k], st['W'][idx], K, img, roi
         return self.stereo_e[4][idx], self.stereo_g[4][idx], st['W'][idx], K, img, roi
 
+    def matte(self, k, idx, target, background):
+        """Coverage of a view that was also stored over its original pale backdrop."""
+        photo = self.photos.get(k)
+        if photo is None or photo.shape[1:] != tuple(target.shape):
+            return None
+        try:
+            plate = plate_color(photo[idx])
+        except ValueError:
+            return None
+        photo, plate = (torch.as_tensor(np.array(v), dtype=torch.float32, device=self.dev) for v in (photo[idx], plate))
+        photo = photo / 255.
+        return soft_matte(target, photo, local_plate(target, photo, plate, background), background)[:2]
+
 def load_stage1_into_model(model: SurfHeadAvatar, bank: DatasetBank, ckpt_path: Path):
     ckpt = torch.load(ckpt_path, map_location=model.rig.device, weights_only=True)
     if (ckpt.get("volumetric", False), ckpt.get("predicted", False)) != (model.volumetric, bank.predicted):
@@ -366,7 +397,25 @@ def error_guide(model, bank, budget, steps, seed=12001):
                          anchor=b.cpu().numpy(), seed=seed, device=rig.device)
     return ErrorGuide(volume, len(b), warmup=1200, eps=0.09, seed=seed)
 
-def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None):
+def rest_surfels(model):
+    """Neutral centers and normals of the flat surface splats, and their indices."""
+    b, rig = model.binding, model.rig
+    ids = torch.nonzero(model.is_surf_tbl[model.part_id] > .5).reshape(-1)
+    R = rig.R_c[b[ids]]
+    x = rig.T_c[b[ids]] + torch.einsum('nij,nj->ni', R, model.mu_local[ids] * rig.k_c[b[ids]][:, None])
+    return x, (R @ quat_to_rotmat(model.q_local[ids]))[:, :, 2], ids
+
+def surfel_graph(model, bank, views=24):
+    """Neighboring surfels of one part that the same training cameras see."""
+    with torch.no_grad():
+        pick = bank.neutral_ids[np.linspace(0, len(bank.neutral_ids) - 1, views).astype(int)]
+        W, K = bank.W_neu[pick], bank.K_neu[pick]
+        geometry = model.forward_field(bank.e_zero, bank.g_zero, W[0], neutral_fast=True)[:4]
+        x, n, ids = rest_surfels(model)
+    seen = camera_visibility(geometry, W, K, 720, ensure_gsplat()[0], eps=.09)[ids]
+    return neighbor_graph(x, n, geometry[3][ids], seen, part=model.part_id[ids])
+
+def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None,refinement=PLAIN):
     """Joint canonical and pose refinement, with adaptive splitting of moving surfaces.
 
     An error volume keeps the splat count at `splat_budget`, by default its starting value.
@@ -392,6 +441,9 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
     if error_budget:
         densifier.guide = error_guide(model, bank, error_budget, 4 * 1200)
         densifier.max_splats = splat_budget or len(model.binding)
+    features = FeatureLoss.load(rig.device) if refinement.perceptual else None
+    gate = ViewGate(model.shN, refinement.view_ratio) if refinement.view_ratio < 1. else None
+    model.glossy = graph = None
 
     for step in range(1, total_steps + 1):
         opt.zero_grad(set_to_none=True)
@@ -409,6 +461,7 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
         use_dist = (step >= 300)
         use_norm = (step >= 600)
         sh_deg = 3
+        late = features if step > .75 * total_steps else None
         step_photo = 0.0
         step_reg = 0.0
 
@@ -417,7 +470,8 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
             e, g, W, K, tgt, roi = bank.get_sample(k, idx)
             out = model.render(e, g, W, K, res=720, sh_degree=sh_deg, distloss=use_dist, absgrad=True,
                                neutral_fast=False)
-            l_p = photo_loss(out['rgb'], tgt, roi)
+            matte = bank.matte(k, idx, tgt, model.bg) if refinement.backdrop else None
+            l_p = view_loss(out, tgt, roi, model.bg, matte, refinement, late)
             regs = model.regularization_losses(out, use_dist=use_dist, use_normal=use_norm)
             l_r = sum(regs.values()) + bank.rig_reg(k, idx, out['V_def']) + 0.015 * rig.eyeball_collision_loss(out['V_def'])
             g_xy, g_sig = bank.get_glr(k, idx)
@@ -439,7 +493,8 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
             e, g, W, K, tgt, roi = bank.get_sample(k, idx)
             out = model.render(e, g, W, K, res=720, sh_degree=sh_deg, distloss=use_dist, absgrad=True,
                                neutral_fast=True)
-            l_p = photo_loss(out['rgb'], tgt, roi)
+            matte = bank.matte(k, idx, tgt, model.bg) if refinement.backdrop else None
+            l_p = view_loss(out, tgt, roi, model.bg, matte, refinement, late)
             regs = model.regularization_losses(out, use_dist=use_dist, use_normal=use_norm)
             l_r = sum(regs.values())
             ((l_p + l_r) * 0.25).backward()
@@ -448,6 +503,11 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
                 densifier.observe(out, W, K, tgt)
             step_photo += l_p.item() * 0.25
             step_reg += l_r.item() * 0.25
+
+        if refinement.normal_axis and use_norm:
+            if graph is None:
+                graph = surfel_graph(model, bank)
+            (refinement.normal_axis * axis_loss(*rest_surfels(model)[:2], graph)).backward()
 
         # Protect static volumetric hair/ears wisps cleanly
         with torch.no_grad():
@@ -462,9 +522,16 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
             elif grp['name'] == 'pose':
                 grp['lr'] = 8.0e-4 * (0.15 + 0.85 * (0.5 * (1.0 + np.cos(np.pi * frac))))
 
+        if gate is not None:
+            gate.observe(model.shN)
+        if model.glossy is not None:
+            hold_views(model.shN, model.glossy)
         opt.step()
 
+        if gate is not None and step == min(300, total_steps):
+            model.glossy, gate = gate.close(model.shN, ~hair_mask), None
         if 300 <= step <= 1200 and step % 300 == 0:
+            graph = None
             stats = densifier.step(opt)
             print(f'  [DENSIFY @{step:4d}] {stats}', flush=True)
 
@@ -473,7 +540,7 @@ def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None
                   f'N={len(model.binding)} elapsed={time.time()-t_start:.1f}s', flush=True)
 
 
-def train_expression(model,bank,total_steps,additional=None):
+def train_expression(model,bank,total_steps,additional=None,refinement=PLAIN):
     """Learn constrained regional residuals on the completed parent topology."""
     rig=model.rig
     dev=rig.device
@@ -505,6 +572,9 @@ def train_expression(model,bank,total_steps,additional=None):
     hair_mask[model.hair_idx] = True
     skin_mask = (model.part_id == PART_SKIN) & (~hair_mask)
     oral_mask = (model.part_id == PART_TONGUE) | (model.part_id == PART_MOUTH_SOCK)
+    features = FeatureLoss.load(dev) if refinement.perceptual else None
+    # The binding pass left the harmonics of every diffuse splat at exactly zero.
+    glossy = model.shN.detach().abs().amax((1, 2)) > 0 if refinement.view_ratio < 1. else None
     for step in range(1, total_steps + 1):
         opt.zero_grad(set_to_none=True)
         k_st = (step % 4) + 1
@@ -519,7 +589,8 @@ def train_expression(model,bank,total_steps,additional=None):
             e, g, W, K, tgt, roi = bank.get_sample(k, idx)
             out = model.render(e, g, W, K, res=720, sh_degree=3, distloss=True, absgrad=False,
                                neutral_fast=(k == 5), deltas=deltas)
-            l_p = photo_loss(out['rgb'], tgt, roi)
+            matte = bank.matte(k, idx, tgt, model.bg) if refinement.backdrop else None
+            l_p = view_loss(out, tgt, roi, model.bg, matte, refinement, features if step > .75 * total_steps else None)
             regs = model.regularization_losses(out, use_dist=True, use_normal=True)
             l_r = sum(regs.values()) + out['delta_reg'] + bank.rig_reg(k, idx, out['V_def'])
             if k != 5:
@@ -541,6 +612,8 @@ def train_expression(model,bank,total_steps,additional=None):
                     p_arr.grad[skin_mask] *= 0.10
             if model.sh0.grad is not None:
                 model.sh0.grad[oral_mask] *= 3.0
+            if glossy is not None:
+                hold_views(model.shN, glossy)
 
         frac = step / total_steps
         cos_d = 0.1 + 0.9 * (0.5 * (1.0 + np.cos(np.pi * frac)))
@@ -555,7 +628,7 @@ def train_expression(model,bank,total_steps,additional=None):
 
 def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False,binding_only=False,
                predicted=False,volumetric=False,closure=False,supplement_root=None,
-               error_budget=40_000,splat_budget=None):
+               error_budget=40_000,splat_budget=None,refinement=PLAIN):
     if binding_only and resume:
         raise ValueError("Cannot resume and stop at the same binding checkpoint")
     stage1=1600 if stage1 is None else stage1
@@ -587,13 +660,13 @@ def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False
         load_stage1_into_model(model,bank,first)
     else:
         align_poses(model,bank,align,polish=False)
-        train_binding(model,bank,stage1,error_budget=error_budget,splat_budget=splat_budget)
+        train_binding(model,bank,stage1,error_budget=error_budget,splat_budget=splat_budget,refinement=refinement)
         _save(first,model,bank)
         if binding_only:
             return
     model.rebuild_index_buffers()
     align_poses(model,bank,(align+1)//2,polish=True)
-    deltas=train_expression(model,bank,stage2,additional)
+    deltas=train_expression(model,bank,stage2,additional,refinement)
     if additional is not None:
         report = {}
         additional.report(report)

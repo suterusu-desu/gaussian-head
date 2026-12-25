@@ -19,6 +19,38 @@ def plate_color(image: np.ndarray) -> np.ndarray:
     return np.median(pale, axis=0).astype(np.float32) / 255.0
 
 
+def soft_matte(target, photo, plate, background):
+    """Coverage, reliability and raw transmittance of each ray seen over two known backdrops."""
+    direction = plate - background
+    delta = photo - target
+    trans = (delta * direction).sum(-1, keepdim=True) / direction.square().sum(-1, keepdim=True).clamp_min(0.01)
+    # Project the difference of the backings onto their measured color
+    # difference. Off-axis changes may be bad unmixed pixels. They are
+    # less reliable, but do not switch off all neighboring observations.
+    transmission = trans.clamp(0.0, 1.0)
+    off_axis = (delta - transmission * direction).abs().amax(-1, keepdim=True)
+    return 1.0 - transmission, 1.0 / (1.0 + (off_axis / 0.055).square()), trans
+
+
+def local_plate(target, photo, plate, background, cell=16, reach=9):
+    """Smooth backdrop color behind the subject, continued inward from the empty pixels.
+
+    A studio backdrop darkens toward the head. Against one flat color that shade
+    would pass for a thin gray layer around the hair.
+    """
+    empty = ((target - background).abs().amax(-1, keepdim=True) < 0.006).to(photo.dtype)
+    pack = torch.cat((photo * empty, empty), -1).permute(2, 0, 1)[None]
+    total = F.avg_pool2d(pack, cell, ceil_mode=True)
+    for _ in range(2):
+        total = F.avg_pool2d(total, reach, 1, reach // 2)
+    prior = 1.0e-3
+    color = (total[:, :3] + prior * plate[:, None, None]) / (total[:, 3:] + prior)
+    size = target.shape[:2]
+    smooth = F.interpolate(color, size=size, mode="bilinear", align_corners=False)[0].permute(1, 2, 0)
+    # Beside the subject the photograph itself is the better witness.
+    return torch.where(empty > 0, photo, smooth)
+
+
 def paired_loss(
     rendered: torch.Tensor,
     alpha: torch.Tensor,
@@ -37,13 +69,7 @@ def paired_loss(
     with torch.no_grad():
         direction = plate - background
         delta = photo - target
-        trans = (delta * direction).sum(-1, keepdim=True) / direction.square().sum().clamp_min(0.01)
-        # Project the difference of the backings onto their measured color
-        # difference. Off-axis changes may be bad unmixed pixels. They are
-        # less reliable, but do not switch off all neighboring observations.
-        transmission = trans.clamp(0.0, 1.0)
-        off_axis = (delta - transmission * direction).abs().amax(-1, keepdim=True)
-        trust = 1.0 / (1.0 + (off_axis / 0.055).square())
+        coverage, trust, trans = soft_matte(target, photo, plate, background)
         # Near-silhouette support includes opaque wisps next to a gap.
         t = ((trans - 0.012) / 0.16).clamp(0, 1)
         edge = F.max_pool2d(t[..., 0][None], 5, 1, 2)[0, ..., None]
@@ -63,7 +89,7 @@ def paired_loss(
     # can acquire bright pinholes on a light plate while matching dark RGB.
     # Direct transmission supervision keeps that degeneracy out of the
     # color basis, including areas far from the outer silhouette.
-    miss = 1.0 - alpha - transmission
+    miss = coverage - alpha
     coverage = ((torch.sqrt(miss.square() + 0.0004) - 0.02) * trust).mean()
     photo_loss = ((torch.sqrt(residual.square() + 0.0001) - 0.01) * trust).mean()
     return 0.65 * edge_loss + 0.29 * photo_loss + 0.44 * coverage
@@ -82,6 +108,11 @@ class PhotographicBacking:
         colors = np.stack([plate_color(frames[i]) for i in ids])
         self.colors = torch.as_tensor(colors, device=device)
         self.frames = torch.as_tensor(frames[ids], device=device)
+
+    def matte(self, index, target, background):
+        j = self.indices[int(index)]
+        photo = self.frames[j].float() / 255.0
+        return soft_matte(target, photo, local_plate(target, photo, self.colors[j], background), background)[:2]
 
     def loss(self, index, rendered, alpha, target, background):
         j = self.indices[int(index)]

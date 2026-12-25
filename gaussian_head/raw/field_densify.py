@@ -158,6 +158,9 @@ class BindingDensifier:
                 split_idx = top[~dup_set]
 
         n_dup, n_split = len(dup_idx), len(split_idx)
+        glossy = getattr(m, 'glossy', None)
+        if glossy is not None:
+            m.glossy = torch.cat([glossy, glossy[dup_idx], glossy[split_idx]])
 
         # Prepare new children (clones + local-space splits)
         if n_dup + n_split > 0:
@@ -240,6 +243,8 @@ class BindingDensifier:
                 m.binding = m.binding[keep_idx]
                 m.part_id = m.part_id[keep_idx]
                 m.vis_ema = m.vis_ema[keep_idx]
+                if glossy is not None:
+                    m.glossy = m.glossy[keep_idx]
                 if hasattr(m, 'mu_init') and len(m.mu_init) == len(keep_mask):
                     m.mu_init = m.mu_init[keep_idx]
                     m.ls_init = m.ls_init[keep_idx]

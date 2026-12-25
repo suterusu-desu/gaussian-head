@@ -29,6 +29,16 @@ def main(argv=None):
     for p in (cloud, parent):
         p.add_argument("--error-volume", type=int, default=40_000, metavar="ELLIPSOIDS",
                        help="Size of the error volume that places splats. 0 uses image gradients alone")
+        p.add_argument("--view-ratio", type=float, default=1.0, metavar="SHARE",
+                       help="Largest share of splats that may change color with the view. Below 1 "
+                            "colors swing less under expression, but photographs match less closely")
+        p.add_argument("--perceptual", type=float, default=0.05, metavar="WEIGHT",
+                       help="VGG-19 feature loss over the last quarter, 0 to disable. "
+                            "Downloads the torchvision weights once and is skipped without them")
+        p.add_argument("--random-backdrop", type=float, default=0.0, metavar="WEIGHT",
+                       help="Soft matte loss with a new random backdrop at every step")
+    parent.add_argument("--normal-axis", type=float, default=0.0, metavar="WEIGHT",
+                        help="Sign-free agreement between the normals of neighboring surface splats")
     parent.add_argument("--splats", type=int, help="Fixed splat count, by default that of the attached field")
     attach.add_argument("--captures", type=Path, help="Calibrated stereo fits and mattes beside scene.npz by default")
     attach.add_argument("--guided-surface", action="store_true", help="Preserve the registered neutral surface")
@@ -46,12 +56,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     ctx = AssetContext.from_json(args.actor)
     torch.set_num_threads(3)
+    if args.mode in ("cloud", "parent"):
+        from ..volumetric.train.losses import Refinement
+
+        refinement = Refinement(args.view_ratio, args.perceptual, args.random_backdrop, getattr(args, "normal_axis", 0.0))
     if args.mode == "cloud":
         from .field_cloud import run_cloud
 
         run_cloud(ctx, args.scene, args.neutral, args.out, matte=args.matte, steps=args.steps,
                   fusion=args.fusion_epochs, sh=args.sh_epochs, background=args.background,
-                  error_budget=args.error_volume)
+                  error_budget=args.error_volume, refinement=refinement)
     elif args.mode == "attach":
         from .field_attach import run_attach
 
@@ -64,7 +78,7 @@ def main(argv=None):
                    stage2=args.stage2, resume=args.resume, binding_only=args.binding_only,
                    predicted=args.predicted, volumetric=args.volume, closure=args.measured_closure,
                    supplement_root=args.supplement_root, error_budget=args.error_volume,
-                   splat_budget=args.splats)
+                   splat_budget=args.splats, refinement=refinement)
 
 
 if __name__ == "__main__":

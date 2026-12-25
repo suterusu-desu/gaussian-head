@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 _GAUSS_CACHE: dict[tuple[torch.device, torch.dtype, int], torch.Tensor] = {}
+
+
+@dataclass(frozen=True)
+class Refinement:
+    """Optional training terms, all of them off in the default instance."""
+
+    view_ratio: float = 1.0  # share of splats that may change color with the view
+    perceptual: float = 0.0  # weight of the VGG-19 feature distance, last quarter of training only
+    backdrop: float = 0.0  # weight of the matte loss, with a new random backdrop every step
+    normal_axis: float = 0.0  # weight of the sign-free normal agreement of bound surfels
+
+    def __post_init__(self):
+        if not 0.0 < self.view_ratio <= 1.0 or min(self.perceptual, self.backdrop, self.normal_axis) < 0.0:
+            raise ValueError("Expected a view ratio in (0, 1] and nonnegative loss weights")
+
+
+PLAIN = Refinement()
 
 
 def ssim_map(img1: torch.Tensor, img2: torch.Tensor, win: int = 11) -> torch.Tensor:
@@ -50,6 +69,107 @@ def sobel_edge_loss(img1: torch.Tensor, img2: torch.Tensor) -> torch.Tensor:
 def percept(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """Standard volumetric photometric + structural + edge loss."""
     return 0.72 * (pred - target).abs().mean() + 0.24 * fullres_dssim(pred, target) + 0.16 * sobel_edge_loss(pred, target)
+
+
+class FeatureLoss(torch.nn.Module):
+    """Distance between frozen features of two images, each normalized over its channels."""
+
+    MEAN, STD = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+    TAPS = (3, 8, 17, 26)  # last ReLU of the first four VGG-19 blocks
+
+    def __init__(self, layers, taps=TAPS):
+        super().__init__()
+        self.layers, self.taps = layers.eval().requires_grad_(False), taps
+        self.register_buffer("mean", torch.tensor(self.MEAN)[:, None, None])
+        self.register_buffer("std", torch.tensor(self.STD)[:, None, None])
+
+    @classmethod
+    def load(cls, device):
+        """ImageNet VGG-19 from torchvision, or nothing when it cannot be had."""
+        try:
+            from torchvision.models import VGG19_Weights, vgg19
+
+            layers = vgg19(weights=VGG19_Weights.IMAGENET1K_V1).features[: cls.TAPS[-1] + 1]
+        except (ImportError, OSError, RuntimeError) as error:
+            print("Perceptual loss skipped, no VGG-19 features:", error, flush=True)
+            return None
+        for layer in layers:
+            if isinstance(layer, torch.nn.ReLU):
+                layer.inplace = False
+        return cls(layers).to(device)
+
+    def features(self, image):
+        x = (image.permute(2, 0, 1)[None] - self.mean) / self.std
+        found = []
+        for i, layer in enumerate(self.layers):
+            x = layer(x)
+            if i in self.taps:
+                found.append(x)
+        return found
+
+    def forward(self, pred, target):
+        with torch.autocast(pred.device.type, dtype=torch.bfloat16):
+            with torch.no_grad():
+                goal = self.features(target)
+            found = self.features(pred)
+        unit = lambda t: F.normalize(t.float(), dim=1, eps=1.0e-6)
+        return sum((unit(a) - unit(b)).square().sum(1).mean() for a, b in zip(found, goal, strict=True)) / len(goal)
+
+
+def over_backdrop(image, coverage, old, new):
+    """Replace the backdrop seen through an already composited image."""
+    return image + (1.0 - coverage) * (new - old)
+
+
+def random_backdrop(background, trust):
+    """A new color centered on the known backdrop, which stays where coverage is uncertain.
+
+    Uniform colors average to mid gray, so any haze that remains would be painted
+    gray. Around the known backdrop, haze gains nothing from a color of its own.
+    """
+    return background + trust * (torch.rand(3, device=background.device) - 0.5)
+
+
+def matte_loss(alpha, coverage, trust):
+    """Robust distance of rendered from photographed coverage, soft wisps included."""
+    return (robust(alpha - coverage, 0.02) * trust).mean()
+
+
+class ViewGate:
+    """Reserves higher-order harmonics for the splats whose color really depends on the view.
+
+    A diffuse splat gets contradicting gradients on its harmonics that cancel over
+    the views. A glossy one gets a consistent pull. Sum the signed gradients at
+    zero harmonics, keep the strongest share, and hold all others at zero.
+    """
+
+    def __init__(self, harmonics, ratio):
+        self.ratio = ratio
+        self.pull = torch.zeros_like(harmonics)
+
+    @torch.no_grad()
+    def observe(self, harmonics):
+        """Take the gradient of one step, and withhold it from the optimizer."""
+        if harmonics.grad is not None:
+            self.pull += harmonics.grad
+            harmonics.grad = None
+
+    @torch.no_grad()
+    def close(self, harmonics, eligible=None):
+        """Clear the harmonics of all but the chosen splats, and return who was chosen."""
+        score = self.pull.flatten(1).norm(dim=1)
+        eligible = torch.ones_like(score, dtype=torch.bool) if eligible is None else eligible
+        count = round(self.ratio * int(eligible.sum()))
+        chosen = ~eligible
+        chosen[torch.topk(score.masked_fill(~eligible, -1.0), count).indices] = True
+        harmonics[~chosen] = 0.0
+        return chosen
+
+
+def hold_views(harmonics, chosen):
+    """Keep the harmonics of diffuse splats at zero during one optimizer step."""
+    if harmonics.grad is not None:
+        harmonics.grad[~chosen] = 0.0
 
 
 def freespace_crit(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:

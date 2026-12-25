@@ -285,6 +285,7 @@ def test_guided_densification_holds_the_budget_and_covers_every_face():
     field["count"] = np.int64(n * copies)
     model = SurfHeadAvatar(rig, field, volumetric=True)
     total = len(model.binding)
+    model.glossy = model.part_id == base_rig.PART_SKIN
     before = torch.bincount(model.binding, minlength=len(rig.F_np))
     parts = torch.bincount(model.part_id, minlength=13)
     fixed = [(model.part_id == p) for p in (base_rig.PART_HAIR, base_rig.PART_CORNEA)]
@@ -315,6 +316,8 @@ def test_guided_densification_holds_the_budget_and_covers_every_face():
     after = torch.bincount(model.binding, minlength=len(rig.F_np))
     assert ((before > 0) == (after > 0)).all()
     assert len(model.binding) == asked["reset"] <= total and moved == [1]
+    # The flag that lets a splat change with the view follows its copies.
+    assert torch.equal(model.glossy, model.part_id == base_rig.PART_SKIN)
     for part, old in zip((base_rig.PART_HAIR, base_rig.PART_CORNEA), static):
         torch.testing.assert_close(model.mu_local[model.part_id == part].detach(), old)
     for p in (model.mu_local, model.op_logit):

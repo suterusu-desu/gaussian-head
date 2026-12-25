@@ -13,7 +13,7 @@ from ..volumetric.base_rig import quat_to_rotmat
 from ..volumetric.raster import T, ensure_gsplat
 from ..volumetric.train.data import DEFAULT_NEUTRAL_CHECK
 from ..volumetric.train.freespace import train_freespace_3dgs, upgrade_freespace_sh3
-from ..volumetric.train.losses import freespace_crit
+from ..volumetric.train.losses import PLAIN, freespace_crit
 
 BG = np.array([38, 41, 46], np.float32) / 255.0
 GROWTH = {300: 88500, 575: 117000, 850: 152000, 1150: 184000,
@@ -185,7 +185,7 @@ def reconstruct(W, K, points, colors, images, *, steps=4290, bg=0.802, holdout=D
 
 
 def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh=8, background=0.802,
-              error_budget=40_000):
+              error_budget=40_000, refinement=PLAIN):
     ensure_gsplat(ctx.gsplat_cuda_dir)
     W, K, x, rgb, frames = read_scene(scene, neutral)
     if not 0.5 <= background <= 1.0 or min(sh, fusion, steps) < 1:
@@ -209,6 +209,7 @@ def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh
     if targets.shape[:3] != frames.shape[:3] or targets.shape[3:] not in ((3,), (4,)) or targets.dtype != np.uint8:
         raise ValueError("Expected RGB or straight RGBA matte frames with neutral dimensions")
     full = upgrade_freespace_sh3(fit, W, K, targets, bg_rgb=BG if matte else (background,) * 3,
-                                  holdout=hold, epochs=sh, original_u8=frames if matte else None)
+                                  holdout=hold, epochs=sh, original_u8=frames if matte else None,
+                                  refinement=refinement)
     write_npz(out / "cloud.npz", **full)
     print("Trained free SH3 field", len(full["x"]), flush=True)

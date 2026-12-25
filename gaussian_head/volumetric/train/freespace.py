@@ -23,7 +23,19 @@ from ..raster import C0, T, ensure_gsplat
 from .backing import PhotographicBacking
 from .data import DEFAULT_NEUTRAL_CHECK
 from .error_volume import ErrorGuide, ErrorVolume, relocate_splats, subject_mask
-from .losses import at_rate, freespace_crit, make_optimizer
+from .losses import (
+    FeatureLoss,
+    PLAIN,
+    Refinement,
+    ViewGate,
+    at_rate,
+    freespace_crit,
+    hold_views,
+    make_optimizer,
+    matte_loss,
+    over_backdrop,
+    random_backdrop,
+)
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
@@ -174,8 +186,13 @@ def upgrade_freespace_sh3(
     original_u8: np.ndarray | None = None,
     device: str = "cuda",
     seed: int = 57,
+    refinement: Refinement = PLAIN,
 ) -> dict[str, np.ndarray]:
-    """Refine a free-space 3DGS field with degree-3 spherical harmonics against matted multiview photos."""
+    """Refine a free-space 3DGS field with degree-3 spherical harmonics against matted multiview photos.
+
+    A view ratio below one spends the first epoch finding the splats that need
+    harmonics. Random backdrops need the original photographs beside the mattes.
+    """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed + 36)
     dev = torch.device(device)
@@ -211,17 +228,36 @@ def upgrade_freespace_sh3(
     train_ids = [i for i in range(len(W)) if i not in holdout]
     res = int(rgba_u8.shape[1])
     pair = PhotographicBacking(original_u8, rgba_u8.shape, train_ids, dev) if original_u8 is not None else None
+    if refinement.backdrop and pair is None:
+        raise ValueError("Random backdrops need the original photographs beside the mattes")
+    features = FeatureLoss.load(dev) if refinement.perceptual else None
+    gate = ViewGate(H, refinement.view_ratio) if H is not None and refinement.view_ratio < 1.0 else None
+    glossy, late, step = None, 0.75 * epochs * len(train_ids), 0
 
     for ep in range(epochs):
         at_rate(opt, schedule[min(ep, len(schedule) - 1)])
+        if gate is not None and ep == 1:
+            glossy = gate.close(H)
         for j in rng.permutation(train_ids):
+            step += 1
             opt.zero_grad(set_to_none=True)
             pred, alpha = _draw_freespace(current_cloud(), W[j], K[j], bg, res=res, with_alpha=True)
             target = goal(j)
-            loss = freespace_crit(pred, target)
-            if pair is not None:
-                loss = loss + pair.loss(j, pred, alpha, target, bg)
+            loss = pair.loss(j, pred, alpha, target, bg) if pair is not None else 0.0
+            if refinement.backdrop:
+                coverage, trust = pair.matte(j, target, bg)
+                loss = loss + refinement.backdrop * matte_loss(alpha, coverage, trust)
+                # Keep the known backdrop where the photographs disagree about coverage.
+                new = random_backdrop(bg, trust)
+                pred, target = over_backdrop(pred, alpha, bg, new), over_backdrop(target, coverage, bg, new)
+            loss = loss + freespace_crit(pred, target)
+            if features is not None and step > late:
+                loss = loss + refinement.perceptual * features(pred, target)
             loss.backward()
+            if gate is not None and ep == 0:
+                gate.observe(H)
+            if glossy is not None:
+                hold_views(H, glossy)
             opt.step()
 
     with torch.no_grad():

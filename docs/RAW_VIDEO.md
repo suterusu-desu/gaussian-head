@@ -145,6 +145,14 @@ The build writes source hashes in `inputs.json`, local paths in
 | actuation (full-head only) | Fit the live control bank on CPU against the trained response. Writes `final/actor.json` and `final/controls.json`. |
 | playback | Camera-matched render and optical-flow check for measured eyelid speed, yielding `playback/playback.json` |
 
+`cloud` and `parent` add a VGG-19 feature loss over the last quarter of their
+steps. It uses the ImageNet weights of torchvision, downloaded once, and is
+skipped when they are missing. `--perceptual 0` turns it off. Three more terms
+are off by default because they made held-out views worse on a full-head
+capture: `--view-ratio` limits how many splats may change color with the view,
+`--random-backdrop` fits soft mattes over changing colors, and `--normal-axis`
+aligns the normals of neighboring surface splats in `parent`.
+
 The upper end of the jaw control is calibrated on the articulated head.
 When a broad smile closes the lower arch excessively at full opening, the
 fit aims to retain 72% of the measured incisor excursion. This is a soft
