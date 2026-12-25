@@ -19,7 +19,7 @@ from .precision import check_glr_file
 PRIOR = ("gnm_model", "landmarks", "mesh_tflite", "vertex_groups_dir")
 VIDEO = ("horizontal", "vertical", "dynamic_raw", "held_raw")
 OPTIONAL = ("gsplat_cuda_dir", "asset_root", "measure_gaze_holds", "normalize_head_frame",
-            "full_head", "surface_guide", "supplement")
+            "full_head", "surface_guide", "supplement", "dense_registration")
 RAW = "gaussian_head.raw."
 TRAIN = "gaussian_head.volumetric.train"
 APPEARANCE_PASSES = ("articulate", "dental", "lens", "light", "surface", "strain", "jaw", "cervical")
@@ -50,7 +50,7 @@ def input_files(config):
     out = {k: resolve(values[k], k.endswith("_dir")) for k in (*PRIOR, *VIDEO[:2])}
     if values.get("gsplat_cuda_dir"):
         out["gsplat_cuda_dir"] = resolve(values["gsplat_cuda_dir"], True)
-    for option in ("full_head", "measure_gaze_holds", "normalize_head_frame"):
+    for option in ("full_head", "measure_gaze_holds", "normalize_head_frame", "dense_registration"):
         if option in values:
             if type(values[option]) is not bool:
                 raise ValueError(f"{option} must be true or false")
@@ -120,11 +120,12 @@ def steps(d):
     tr = ["actor.json", "registered.json"]
     reg = ["capture", "--driver", "poses/tracks.npz"]
     extra = ["--supplement-root", "."] if "supplement" in d else []
+    dense = ["--dense"] if d.get("dense_registration") else []
     return {
         "prepare": [RAW + "prepare", "raw.json", "--out", "capture", "--workers", "5"],
-        "cameras": [RAW + "orbits", d["horizontal"], d["vertical"], "--out", "cameras"],
+        "cameras": [RAW + "orbits", d["horizontal"], d["vertical"], "--out", "cameras", *dense],
         "detect": [RAW + "tracking", "raw.json", "--out", "capture", "--only", "detect", "--workers", "5"],
-        "stereo": [RAW + "tracking", "raw.json", "--out", "capture", "--only", "colmap", "--workers", "5"],
+        "stereo": [RAW + "tracking", "raw.json", "--out", "capture", "--only", "colmap", "--workers", "5", *dense],
         "subject": [
             RAW + "subject",
             g,

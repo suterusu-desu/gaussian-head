@@ -187,6 +187,7 @@ def main(argv=None):
     parser.add_argument(
         "--only", choices=["all", "detect", "colmap", "solve", "dynamic", "held"], default="all"
     )
+    parser.add_argument("--dense", action="store_true", help="Register all sweeps with the orbits on the GPU")
     args = parser.parse_args(argv)
     data = read_config(args.config)
     out = args.out
@@ -194,10 +195,13 @@ def main(argv=None):
     if args.only in ("detect", "all"):
         detect(data, out, args.workers)
     if args.only in ("colmap", "all"):
-        from .tracking_sfm import reconstruct
+        from .tracking_sfm import reconstruct, reconstruct_dense
 
-        for k in range(1, 4):
-            reconstruct(out, k, args.workers)
+        if args.dense:
+            reconstruct_dense(out)
+        else:
+            for k in range(1, 4):
+                reconstruct(out, k, args.workers)
     if args.only in ("solve", "all", "dynamic", "held"):
         from .tracking_solve import solve
 

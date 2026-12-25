@@ -204,15 +204,33 @@ def export_scene(dest, output):
     print(stats, flush=True)
 
 
+def solve_dense(horizontal, vertical, output, device="cuda"):
+    """Register both orbits from dense matches and write the same scene as the sparse route."""
+    from .dense_register import register, tables
+    from .tracking import frames
+
+    rows = [*range(0, 240, 2), 239]
+    clips = {"level": frames(horizontal, 240), "vertical": frames(vertical, 240)[rows]}
+    views, grid = register(clips, device=device)
+    names = [f"{i:04d}.bmp" for i in range(240)], [f"v{i:04d}.bmp" for i in rows]
+    scene, _ = tables(views, grid, names)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(output, **scene)
+    print("Dense scene", len(scene["W"]), "views", len(scene["p"]), "points", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("horizontal", type=Path)
     ap.add_argument("vertical", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--threads", type=int, default=6)
+    ap.add_argument("--dense", action="store_true", help="Match and adjust every pixel of a grid on the GPU")
     args = ap.parse_args()
     if args.out.exists() and any(args.out.iterdir()):
         ap.error("Choose a fresh output directory")
+    if args.dense:
+        return solve_dense(args.horizontal, args.vertical, args.out / "scene.npz")
     names = solve(args.horizontal, args.out, threads=args.threads)
     solve(args.vertical, args.out, horizontal=names, threads=args.threads)
     export_scene(args.out, args.out / "scene.npz")

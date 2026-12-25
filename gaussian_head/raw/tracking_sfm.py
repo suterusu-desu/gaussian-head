@@ -1,4 +1,8 @@
-"""CPU bundle adjustment for the static blink, grin and open-mouth sweeps."""
+"""Camera registration of the static blink, grin and open-mouth sweeps.
+
+`reconstruct` adjusts one sweep on the CPU from sparse features. `reconstruct_dense`
+registers all sweeps together with the neutral orbits on the GPU.
+"""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -141,3 +145,34 @@ def reconstruct(out: Path, k: int, workers: int):
         table = camera_table(model, names)
         np.savez(out / f"cameras{k}.npz", f=f, **table)
         print("held sweep", k, "registered", model.num_reg_images(), "focal", table["K"][0, 0], flush=True)
+
+
+def reconstruct_dense(out: Path, device="cuda"):
+    """Write the same camera tables as `reconstruct`, all of them in one common frame.
+
+    The orbits take part in the solve, which ties the sweeps together, but scene.npz stays as it is.
+    The pose solver aligns every sweep to the head afterwards, as it does for `reconstruct`.
+    """
+    from .dense_register import register, tables
+
+    with np.load(out / "scene.npz", allow_pickle=False) as scene:
+        names = [str(name) for name in scene["names"]]
+    neutral = np.load(out / "neutral.npy", "r", allow_pickle=False)
+    split = sum(not name.startswith("v") for name in names)
+    if len(names) != len(neutral) or not 0 < split < len(names):
+        raise ValueError("Expected a level and a vertical orbit in scene.npz")
+    clips, rows = {"level": neutral[:split], "vertical": neutral[split:]}, {}
+    for k in range(1, 4):
+        clips[str(k)] = np.load(out / f"raw{k}.npy", "r", allow_pickle=False)
+        with np.load(out / f"tracked{k}.npz", allow_pickle=False) as obs:
+            rows[k] = obs["f"]
+        if len(rows[k]) != len(clips[str(k)]):
+            raise ValueError("Inconsistent held capture sampling")
+    views, grid = register(clips, device=device)
+    _, sweeps = tables(views, grid, (names[:split], names[split:]))
+    for k, f in rows.items():
+        table = sweeps[str(k)]
+        if table["registered"].sum() < 78:
+            raise ValueError("Too few registered views for a static expression")
+        np.savez(out / f"cameras{k}.npz", f=f, **table)
+        print("held sweep", k, "registered", table["registered"].sum(), "focal", table["K"][0, 0], flush=True)

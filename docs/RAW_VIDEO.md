@@ -110,6 +110,14 @@ preserving projection. The second detects the timing of steady gaze from
 both eyes. Omit both to retain the older orbit scale and fixed gaze windows.
 Keep their values unchanged for the duration of a run.
 
+Cameras come from sparse features and bundle adjustment on the CPU by default.
+Set `"dense_registration": true` to register on the GPU instead. That route
+follows a regular grid of pixels through every clip and adjusts all cameras,
+lenses and depths together, so the expression sweeps and the orbits are tied
+to each other. It uses no learned weights. Clips that show the face in
+different shapes can only agree on what stays rigid. Compare the error between
+clips before replacing the cameras of an existing actor.
+
 ## Build and inspect
 
 Run outside the output directory. Choose an empty location with space for
