@@ -188,6 +188,15 @@ does. With 5% of those points it raised them from 35.73 to 36.67 dB and closed
 the ragged cut edge, mostly because the cloud then starts with enough splats to
 grow from. Use it when the camera solve returns few points.
 
+There is no fast mode for the head. The same trainer on a schedule of 1,500
+steps took 229 s and reached 35.35 dB on held-out views (LPIPS 0.084). With 600
+steps it took 90 s and reached 31.96 dB. The full schedule reaches 36.70 dB
+(0.067). InstantGS (arXiv:2612.29510) trains general scenes in under a second,
+mostly through rewritten GPU kernels that this project does not have. It was
+read and not run, so nothing here says how it would do on a head. The cloud is
+a small part of the hours that an actor takes, so a faster one would not pay for
+the loss.
+
 `lens` exists because the performances are separate clips. `solve` can only
 give them the focal length of the level orbit, and a clip filmed from nearer
 then gets ears, neck and hair that are too large and a jaw that is too wide.

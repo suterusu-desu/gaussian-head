@@ -227,6 +227,10 @@ For the full 108 seconds of video, use a new cache directory. Allow about 13 GiB
 
 Watch at 24 fps. Each frame shows the original exposure, the rendered head through the recorded lens on a pale backing, and the full head with one wider lens per take. All three panels use the original time. When the camera or control samples are sparse, the reviewer interpolates the **pose** and renders the 3D head again. It labels those frames `estimated pose`. Exclude them from measured comparisons. The wide view also reveals regions outside a close-up's sensor. Only the photographed area supplies evidence for those pixels.
 
+### Take the head to an engine
+
+[Export the bound head](docs/ENGINE_EXPORT.md) as one glTF file with its splats, the mesh that carries them and a contract for posing and ray tracing them. A [relightable material](docs/relighting.md) can go along with it.
+
 ### Test extra capture coverage
 
 Keep `final/actor.json` as the primary result. The optional [eye and mouth calibration](docs/RAW_VIDEO.md#additional-camera-and-expression-studies) fits a second actor from the same eleven videos. A separate command lets you add upward or sideways gaze evidence, mouth corners and a laughing jaw study when available. Both variants load the original actor and keep their own measurements. Compare them in the same camera before choosing one.

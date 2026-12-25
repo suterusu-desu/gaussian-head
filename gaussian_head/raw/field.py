@@ -55,9 +55,23 @@ def main(argv=None):
     parent.add_argument("--predicted", action="store_true", help="Use all matching raw GNM Prediction fits")
     parent.add_argument("--measured-closure", action="store_true", help="Preserve the measured closed lid margins")
     parent.add_argument("--volume", action="store_true", help="Train the parent with volumetric splats")
+    export = actions.add_parser("export", help="Write a bound head as glTF for an engine or a ray tracer")
+    export.add_argument("actor", type=Path)
+    export.add_argument("field", type=Path, help="Attached field.npz the head was trained from")
+    export.add_argument("checkpoint", type=Path, help="stage1.pt of the volumetric parent")
+    export.add_argument("--out", type=Path, required=True, help="File to write, .glb")
+    export.add_argument("--degree", type=int, choices=range(4), default=3, help="Harmonics kept for the baked color")
+    export.add_argument("--ply", action="store_true", help="Also write the neutral splats as .ply")
+    export.add_argument("--material", type=Path, help="Material fitted to this checkpoint by volumetric.relight")
     args = parser.parse_args(argv)
     ctx = AssetContext.from_json(args.actor)
     torch.set_num_threads(3)
+    if args.mode == "export":
+        from ..volumetric.splat_export import export_parent
+
+        extra = {"degree": args.degree, "ply": args.ply, "material": args.material}
+        print(export_parent(ctx, args.field, args.checkpoint, args.out, **extra))
+        return
     if args.mode in ("cloud", "parent"):
         from ..volumetric.train.losses import Refinement
 
