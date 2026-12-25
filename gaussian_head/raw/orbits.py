@@ -204,14 +204,15 @@ def export_scene(dest, output):
     print(stats, flush=True)
 
 
-def solve_dense(horizontal, vertical, output, device="cuda"):
+def solve_dense(horizontal, vertical, output, device="cuda", features=False):
     """Register both orbits from dense matches and write the same scene as the sparse route."""
+    from .dense_feature import load_backbone
     from .dense_register import register, tables
     from .tracking import frames
 
     rows = [*range(0, 240, 2), 239]
     clips = {"level": frames(horizontal, 240), "vertical": frames(vertical, 240)[rows]}
-    views, grid = register(clips, device=device)
+    views, grid = register(clips, device=device, backbone=load_backbone(device) if features else None)
     names = [f"{i:04d}.bmp" for i in range(240)], [f"v{i:04d}.bmp" for i in rows]
     scene, _ = tables(views, grid, names)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -226,11 +227,15 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--threads", type=int, default=6)
     ap.add_argument("--dense", action="store_true", help="Match and adjust every pixel of a grid on the GPU")
+    ap.add_argument("--features", action="store_true",
+                    help="With --dense, match between the clips with DINOv2 features too (needs timm)")
     args = ap.parse_args()
     if args.out.exists() and any(args.out.iterdir()):
         ap.error("Choose a fresh output directory")
     if args.dense:
-        return solve_dense(args.horizontal, args.vertical, args.out / "scene.npz")
+        return solve_dense(args.horizontal, args.vertical, args.out / "scene.npz", features=args.features)
+    if args.features:
+        ap.error("--features needs --dense")
     names = solve(args.horizontal, args.out, threads=args.threads)
     solve(args.vertical, args.out, horizontal=names, threads=args.threads)
     export_scene(args.out, args.out / "scene.npz")

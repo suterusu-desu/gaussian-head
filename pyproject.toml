@@ -28,6 +28,7 @@ raw = [
     "ai-edge-litert>=2.0",
     "pycolmap>=4.2.1,<5",
 ]
+features = ["timm>=1.0"]
 ui = [
     "PySide6>=6.7",
 ]

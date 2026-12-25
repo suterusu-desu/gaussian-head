@@ -147,12 +147,13 @@ def reconstruct(out: Path, k: int, workers: int):
         print("held sweep", k, "registered", model.num_reg_images(), "focal", table["K"][0, 0], flush=True)
 
 
-def reconstruct_dense(out: Path, device="cuda"):
+def reconstruct_dense(out: Path, device="cuda", features=False):
     """Write the same camera tables as `reconstruct`, all of them in one common frame.
 
     The orbits take part in the solve, which ties the sweeps together, but scene.npz stays as it is.
     The pose solver aligns every sweep to the head afterwards, as it does for `reconstruct`.
     """
+    from .dense_feature import load_backbone
     from .dense_register import register, tables
 
     with np.load(out / "scene.npz", allow_pickle=False) as scene:
@@ -168,7 +169,7 @@ def reconstruct_dense(out: Path, device="cuda"):
             rows[k] = obs["f"]
         if len(rows[k]) != len(clips[str(k)]):
             raise ValueError("Inconsistent held capture sampling")
-    views, grid = register(clips, device=device)
+    views, grid = register(clips, device=device, backbone=load_backbone(device) if features else None)
     _, sweeps = tables(views, grid, (names[:split], names[split:]))
     for k, f in rows.items():
         table = sweeps[str(k)]

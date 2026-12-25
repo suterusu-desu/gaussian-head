@@ -26,6 +26,8 @@ def main(argv=None):
     cloud.add_argument("--fusion-epochs", type=int, default=10)
     cloud.add_argument("--sh-epochs", type=int, default=8)
     cloud.add_argument("--background", type=float, default=0.802)
+    cloud.add_argument("--hull", action="store_true",
+                       help="Seed and bound the cloud with the visual hull carved from the mattes")
     for p in (cloud, parent):
         p.add_argument("--error-volume", type=int, default=40_000, metavar="ELLIPSOIDS",
                        help="Size of the error volume that places splats. 0 uses image gradients alone")
@@ -65,7 +67,7 @@ def main(argv=None):
 
         run_cloud(ctx, args.scene, args.neutral, args.out, matte=args.matte, steps=args.steps,
                   fusion=args.fusion_epochs, sh=args.sh_epochs, background=args.background,
-                  error_budget=args.error_volume, refinement=refinement)
+                  error_budget=args.error_volume, refinement=refinement, hull=args.hull)
     elif args.mode == "attach":
         from .field_attach import run_attach
 

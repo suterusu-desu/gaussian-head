@@ -188,6 +188,8 @@ def main(argv=None):
         "--only", choices=["all", "detect", "colmap", "solve", "dynamic", "held"], default="all"
     )
     parser.add_argument("--dense", action="store_true", help="Register all sweeps with the orbits on the GPU")
+    parser.add_argument("--features", action="store_true",
+                        help="With --dense, match between the clips with DINOv2 features too (needs timm)")
     args = parser.parse_args(argv)
     data = read_config(args.config)
     out = args.out
@@ -198,7 +200,7 @@ def main(argv=None):
         from .tracking_sfm import reconstruct, reconstruct_dense
 
         if args.dense:
-            reconstruct_dense(out)
+            reconstruct_dense(out, features=args.features)
         else:
             for k in range(1, 4):
                 reconstruct(out, k, args.workers)

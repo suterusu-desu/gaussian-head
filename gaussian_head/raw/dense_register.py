@@ -3,7 +3,7 @@
 Each clip starts from a sphere at a guessed distance. Matches between nearby
 frames then settle its cameras, lens and depth together. Clips join through
 the frames that look from the same side, and one last adjustment covers them all.
-No learned weights are involved.
+No learned weights are involved unless a feature backbone is passed.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import torch
 import torch.nn.functional as F
 
 from .dense_bundle import Grid, adjust, adjust_thinned, exponential, reliability, skew
+from .dense_feature import FeatureMatcher
 from .dense_match import Matcher, subject
 
 STRIDE = 10
@@ -93,13 +94,15 @@ class Views:
                 weight = weight + share
         return value / weight.clamp_min(1.0e-6)[:, None], weight
 
-    def match(self, source, target, start, warp=None, usable=None, **options):
+    def match(
+        self, source, target, start, warp=None, usable=None, matcher=None, **options
+    ):
         """Follow all pixels of `source` views (E,) into `target` views from `start` (E, K, 2)."""
         e, k = start.shape[:2]
         live = self.valid[source] if usable is None else self.valid[source] & usable
         i = source[:, None].expand(e, k)[live]
         j = target[:, None].expand(e, k)[live]
-        q, root = self.matcher.follow(
+        q, root = (matcher or self.matcher).follow(
             i,
             j,
             self.pixel[source][live],
@@ -395,16 +398,36 @@ def neighbors(views, grid, *, count=5, nearest=3.0, widest=20.0):
 
 
 def guided(
-    views, grid, source, target, *, coarse=2, batch=64, tolerance=6.0, **options
+    views,
+    grid,
+    source,
+    target,
+    *,
+    coarse=2,
+    batch=64,
+    tolerance=6.0,
+    features=None,
+    **options,
 ):
-    """Match across wide baselines from the predicted position and deformation of every patch."""
+    """Match across wide baselines from the predicted position and deformation of every patch.
+
+    With `features`, pairs of two clips are matched by them.
+    """
     blocks = []
     iterations = tuple((level, 4) for level in range(coarse, -1, -1))
-    for part in torch.arange(len(source), device=source.device).split(batch):
+    pairs = torch.arange(len(source), device=source.device)
+    if features is not None:
+        apart = views.clip[source] != views.clip[target]
+        batches = [(part, None) for part in pairs[~apart].split(batch)]
+        batches += [(part, features) for part in pairs[apart].split(batch)]
+    else:
+        batches = [(part, None) for part in pairs.split(batch)]
+    for part, matcher in batches:
         i, j = source[part], target[part]
         q, warp, seen = predict(views, grid, i, j, tolerance=tolerance)
         seen[:, 1::2] = False
-        found, root = views.match(i, j, q, warp, seen, iterations=iterations, **options)
+        options["iterations"] = iterations
+        found, root = views.match(i, j, q, warp, seen, matcher, **options)
         across = views.clip[i] != views.clip[j]
         blocks.append(
             (i, j, found, torch.where(across[:, None, None, None], ACROSS * root, root))
@@ -548,8 +571,13 @@ def join(
     }
 
 
-def register(clips, *, device="cuda", focal=2200.0, stride=STRIDE, verbose=True):
-    """Cameras, lenses and depth of all clips in one frame. The first clip is the reference."""
+def register(
+    clips, *, device="cuda", focal=2200.0, stride=STRIDE, backbone=None, verbose=True
+):
+    """Cameras, lenses and depth of all clips in one frame. The first clip is the reference.
+
+    `backbone` turns pictures into tokens that help to match between clips, see `load_backbone`.
+    """
     start = time.monotonic()
 
     def say(*text):
@@ -567,6 +595,16 @@ def register(clips, *, device="cuda", focal=2200.0, stride=STRIDE, verbose=True)
             for g in edges
         },
     )
+    features = None
+    if backbone is not None:
+        features = FeatureMatcher(views, edges, backbone)
+        say(
+            "features find",
+            round(features.found, 3),
+            "of known matches within",
+            round(features.spread, 2),
+            "px",
+        )
     grid = with_edges(start_from_sphere(views, edges, focal), chain)
     for c, name in enumerate(views.names):
         ids = torch.nonzero(views.clip == c)[:, 0]
@@ -589,7 +627,15 @@ def register(clips, *, device="cuda", focal=2200.0, stride=STRIDE, verbose=True)
         grid = with_edges(
             grid,
             chain
-            + guided(views, grid, source, target, coarse=coarse, tolerance=tolerance),
+            + guided(
+                views,
+                grid,
+                source,
+                target,
+                coarse=coarse,
+                tolerance=tolerance,
+                features=features,
+            ),
         )
         for scale in (8.0, 2.0):
             adjust_thinned(grid, scale=scale)
@@ -604,6 +650,7 @@ def register(clips, *, device="cuda", focal=2200.0, stride=STRIDE, verbose=True)
             "px, focal",
             [round(v, 1) for v in grid.log_focal.exp().tolist()],
         )
+    features = None  # makes room for the last adjustment
     history = adjust(grid, scale=1.0, tolerance=1.0e-5)
     say("final cost", round(history[0]), round(history[-1]), "after", len(history) - 1)
     return views, grid

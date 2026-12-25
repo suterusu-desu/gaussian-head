@@ -1,10 +1,12 @@
 """CPU checks of dense matching and dense bundle adjustment, on synthetic textured surfaces."""
 
+import sys
 from dataclasses import replace
 
 import numpy as np
 import pytest
 import torch
+import torch.nn.functional as F
 
 from gaussian_head.raw import pipeline
 from gaussian_head.raw.dense_bundle import (
@@ -19,8 +21,9 @@ from gaussian_head.raw.dense_bundle import (
     refine_depth,
     reliability,
 )
+from gaussian_head.raw.dense_feature import FeatureMatcher, discriminant, load_backbone
 from gaussian_head.raw.dense_match import Matcher, subject
-from gaussian_head.raw.dense_register import GAPS, register
+from gaussian_head.raw.dense_register import GAPS, Views, follow_clips, register
 
 RADII = np.array([75.0, 105.0, 90.0])
 
@@ -304,16 +307,91 @@ def test_steps_in_time_tie_every_frame_to_the_next():
     assert linked == set(range(40))
 
 
-def test_two_clips_register_in_one_frame():
-    """Two turns around one textured solid, filmed with different lenses and unknown poses."""
-    size, focal = 192, (1000.0, 800.0)
+def _two_clips(size=192, focal=(1000.0, 800.0)):
+    """Two turns around one textured solid, filmed with different lenses."""
     turns = np.linspace(-0.45, 0.45, 26), np.linspace(-0.3, 0.3, 18)
     pose = [_orbit(turns[0]), _orbit(turns[1], 0.12, 1300.0)]
     clips = {
         str(c): np.stack([_photo(W, f, size)[0] for W in pose[c]])
         for c, f in enumerate(focal)
     }
-    views, grid = register(clips, device="cpu", focal=900.0, verbose=False)
+    return clips, pose
+
+
+def _tokens(images):
+    """Stands in for a vision transformer: random filters around every cell of 14 pixels."""
+    generator = torch.Generator().manual_seed(4)
+    found = []
+    for wide in (28, 70):
+        small = F.avg_pool2d(images, wide // 14)
+        kernel = torch.randn(24, 3, 14, 14, generator=generator)
+        side = small.shape[-1]
+        tokens = F.conv2d(F.pad(small, (7,) * 4, mode="replicate"), kernel)
+        found.append(
+            F.interpolate(
+                tokens[..., :side, :side],
+                size=[n // 14 for n in images.shape[2:]],
+                mode="bilinear",
+                align_corners=False,
+            )
+        )
+    return torch.cat(found, 1)
+
+
+def test_features_recognize_a_place_that_patches_miss():
+    size, focal = 192, (1000.0, 800.0)
+    clips, pose = _two_clips(size, focal)
+    views = Views(clips, "cpu")
+    features = FeatureMatcher(views, follow_clips(views, (4, 8)), _tokens)
+    assert features.found > 0.7 and features.spread < 6
+    i, j = 13, 26 + 9
+    p = views.pixel[i][views.valid[i]]
+    z = _depth(pose[0][13], focal[0], p.double(), size)
+    ray = torch.cat(((p.double() - size / 2) / focal[0], torch.ones(len(p), 1)), 1)
+    x = (ray * z[:, None] - pose[0][13][:3, 3]) @ pose[0][13][:3, :3]
+    y = x @ pose[1][9][:3, :3].T + pose[1][9][:3, 3]
+    truth = (focal[1] * y[:, :2] / y[:, 2:] + size / 2).float()
+    torch.manual_seed(2)
+    push = F.normalize(torch.randn_like(p), dim=1) * 24
+    s, t = torch.full((len(p),), i), torch.full((len(p),), j)
+    warp = 0.92 * torch.eye(2).expand(len(p), 2, 2)
+    right, wrong = {}, {}
+    for name, matcher in (("patch", views.matcher), ("both", features)):
+        q, root = matcher.follow(
+            s, t, p, truth + push, warp, iterations=((2, 4), (1, 4), (0, 4))
+        )
+        miss = (q - truth).norm(dim=1)
+        kept = root.abs().amax((1, 2)) > 0
+        right[name] = (kept & (miss < 1)).float().mean()
+        wrong[name] = (kept & (miss > 3)).float().mean()
+    assert right["both"] > right["patch"] + 0.2
+    assert wrong["both"] <= wrong["patch"]
+
+
+def test_discriminant_ignores_what_changes_between_two_looks():
+    generator = torch.Generator().manual_seed(1)
+    place = torch.randn(4000, 6, generator=generator)
+    look = [5 * torch.randn(4000, 4, generator=generator) for _ in range(2)]
+    turn = torch.linalg.qr(torch.randn(10, 10, generator=generator))[0]
+    a, b = (torch.cat((place, v), 1) @ turn for v in look)
+    mean, basis = discriminant(a, b, 6)
+    a, b = ((v - mean.float()) @ basis.T.float() for v in (a, b))
+    assert ((a - b).square().mean() / a.square().mean()) < 0.05
+
+
+def test_missing_weights_leave_the_patches_alone(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "timm", None)
+    assert load_backbone("cpu") is None
+    assert "patches alone" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("backbone", [None, _tokens])
+def test_two_clips_register_in_one_frame(backbone):
+    size, focal = 192, (1000.0, 800.0)
+    clips, pose = _two_clips(size, focal)
+    views, grid = register(
+        clips, device="cpu", focal=900.0, backbone=backbone, verbose=False
+    )
     eye = lambda W: -torch.einsum("nji,nj->ni", W[:, :3, :3], W[:, :3, 3])
     seen = views.valid & (reliability(grid)[2] >= 3)
     truth = torch.cat(pose)

@@ -9,6 +9,7 @@ Retains the complete pre-attachment workflow:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -47,6 +48,12 @@ def _mesh_frames(tri: np.ndarray) -> np.ndarray:
     n = _unit(np.cross(e1, tri[:, 2] - tri[:, 0]))
     e2 = np.cross(n, e1)
     return np.stack([e1, e2, n], axis=-1).astype(np.float32)
+
+
+def usable_points(points_mm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Spacing of the points, and which of them are neither loose nor far from the head."""
+    spacing = cKDTree(points_mm).query(points_mm, 4)[0][:, 1:].mean(1)
+    return spacing, (spacing < 9.0) & (np.linalg.norm(points_mm, axis=1) < 225.0)
 
 
 def _draw_freespace(
@@ -91,12 +98,16 @@ def train_freespace_3dgs(
     seed: int = 57,
     error_budget: int = 40_000,
     refine: tuple[int, int, int] = (300, 1800, 400),
+    room: int | None = None,
+    outside: Callable[[torch.Tensor], torch.Tensor] | None = None,
 ) -> dict[str, np.ndarray]:
     """Optimize a free-space multiview 3DGS field directly in capture-space millimeters.
 
     With a nonzero `error_budget`, splats too faint to change any pixel move to
     where a tomographic error volume finds the remaining error, over the
     `refine` range of iterations. The number of splats stays fixed.
+    Splats that `outside` marks move as well. At most `room` points are added,
+    those farthest from their neighbors first.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed + 36)
@@ -107,8 +118,9 @@ def train_freespace_3dgs(
     src = torch.as_tensor(images_u8, dtype=torch.uint8, device=dev)
     bg = torch.full((3,), bg_value, dtype=torch.float32, device=dev)
 
-    rad = cKDTree(points_mm).query(points_mm, 4)[0][:, 1:].mean(1)
-    keep = (rad < 9.0) & (np.linalg.norm(points_mm, axis=1) < 225.0)
+    rad, keep = usable_points(points_mm)
+    if room is not None and keep.sum() > room:
+        keep[np.argsort(np.where(keep, -rad, np.inf), kind="stable")[room:]] = False
 
     if init_cloud is not None:
         x = T(np.vstack((init_cloud["x"], points_mm[keep])), device=dev)
@@ -160,6 +172,8 @@ def train_freespace_3dgs(
                 if step >= refine[0] and step % refine[2] == 0:
                     everything = torch.ones(len(x), dtype=torch.bool, device=dev)
                     idle = guide.redundant(everything)
+                    if outside is not None:
+                        idle |= outside(x)
                     sources = guide.sources(pull[:, 0] / pull[:, 1].clamp_min(1.0), int(idle.sum()), ~idle)
                     relocate_splats([x, q, s, o, c], opt, sources, torch.where(idle)[0][:len(sources)])
                     guide.volume.relocate()

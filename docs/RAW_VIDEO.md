@@ -118,6 +118,19 @@ to each other. It uses no learned weights. Clips that show the face in
 different shapes can only agree on what stays rigid. Compare the error between
 clips before replacing the cameras of an existing actor.
 
+`orbits --dense --features` and `tracking --dense --features` also compare
+DINOv2 features when they match one clip with another. Features recognize a
+place on smooth skin or from a steep angle, and patches then place it to a
+fraction of a pixel. They cannot remove a real difference between two takes.
+Install `.[features]`; timm downloads the Apache-2.0 weights at the first use.
+Without them the command says so and matches patches alone.
+
+Clouds of one neutral head from the CPU cameras and from the dense ones scored
+36.78 and 36.71 dB on held-out views. All of that gap lies along the cut edge of
+the neck, which each orbit frames differently. Without that edge the dense
+cameras were ahead by 0.06 dB. More seeds there, dropping the matches along the
+edge, and `cloud --hull` did not close it.
+
 ## Build and inspect
 
 Run outside the output directory. Choose an empty location with space for
@@ -163,6 +176,17 @@ are off by default because they made held-out views worse on a full-head
 capture: `--view-ratio` limits how many splats may change color with the view,
 `--random-backdrop` fits soft mattes over changing colors, and `--normal-axis`
 aligns the normals of neighboring surface splats in `parent`.
+
+`cloud --hull` carves the visual hull of the mattes. Its surface seeds the
+crown, nape and neck where the sparse points are thin, and splats more than
+3 mm outside it move to where they are needed. A voxel falls only when 12% of
+its views show backdrop there, so a few bad mattes cannot cut anything away and
+loose strands survive. Where the orbits cut the neck off at different heights,
+the longer neck counts. The option is off by default. On a full-head capture
+with 72,673 sparse points it changed held-out views no more than a second run
+does. With 5% of those points it raised them from 35.73 to 36.67 dB and closed
+the ragged cut edge, mostly because the cloud then starts with enough splats to
+grow from. Use it when the camera solve returns few points.
 
 `lens` exists because the performances are separate clips. `solve` can only
 give them the focal length of the level orbit, and a clip filmed from nearer
