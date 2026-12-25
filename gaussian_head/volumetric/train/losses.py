@@ -9,8 +9,8 @@ import torch.nn.functional as F
 _GAUSS_CACHE: dict[tuple[torch.device, torch.dtype, int], torch.Tensor] = {}
 
 
-def fullres_dssim(img1: torch.Tensor, img2: torch.Tensor, win: int = 11) -> torch.Tensor:
-    """Full-resolution Gaussian-window D-SSIM (no downsampling)."""
+def ssim_map(img1: torch.Tensor, img2: torch.Tensor, win: int = 11) -> torch.Tensor:
+    """Full-resolution Gaussian-window SSIM at every pixel and color."""
     key = (img1.device, img1.dtype, win)
     if key not in _GAUSS_CACHE:
         coords = torch.arange(win, device=img1.device, dtype=img1.dtype) - win // 2
@@ -30,7 +30,12 @@ def fullres_dssim(img1: torch.Tensor, img2: torch.Tensor, win: int = 11) -> torc
     s12 = F.conv2d(x * y, kernel, padding=pad, groups=3) - mu12
     c1, c2 = 0.01**2, 0.03**2
     ssim = ((2 * mu12 + c1) * (2 * s12 + c2)) / ((mu1_sq + mu2_sq + c1) * (s1 + s2 + c2) + 1e-8)
-    return (1.0 - ssim).mean() * 0.5
+    return ssim[0].permute(1, 2, 0)
+
+
+def fullres_dssim(img1: torch.Tensor, img2: torch.Tensor, win: int = 11) -> torch.Tensor:
+    """Full-resolution Gaussian-window D-SSIM (no downsampling)."""
+    return (1.0 - ssim_map(img1, img2, win)).mean() * 0.5
 
 
 def sobel_edge_loss(img1: torch.Tensor, img2: torch.Tensor) -> torch.Tensor:

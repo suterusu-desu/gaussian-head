@@ -274,3 +274,63 @@ def test_neck_volume_preserves_transmittance_at_the_junction():
     np.testing.assert_allclose((1.0 - measured) * (1.0 - bound), 1.0 - alpha, atol=1.e-6)
     np.testing.assert_array_equal(measured[:2], 0.0)
     np.testing.assert_array_equal(bound[-2:], 0.0)
+
+
+def test_guided_densification_holds_the_budget_and_covers_every_face():
+    rig, field = _parent_fixture()
+    copies = 5
+    n = int(field["count"])
+    ids = np.r_[np.repeat(np.arange(n), copies), n]
+    field = {k: v if k == "count" else v[ids] for k, v in field.items()}
+    field["count"] = np.int64(n * copies)
+    model = SurfHeadAvatar(rig, field, volumetric=True)
+    total = len(model.binding)
+    before = torch.bincount(model.binding, minlength=len(rig.F_np))
+    parts = torch.bincount(model.part_id, minlength=13)
+    fixed = [(model.part_id == p) for p in (base_rig.PART_HAIR, base_rig.PART_CORNEA)]
+    static = [model.mu_local[m].detach().clone() for m in fixed]
+    opt = torch.optim.Adam(model.parameters(), lr=0.0)
+    sum(p.sum() for p in model.parameters()).backward()
+    opt.step()
+    asked = {}
+
+    def redundant(eligible):
+        asked["donors"] = eligible.clone()
+        return eligible
+
+    def sources(gradient, count, eligible):
+        ids = torch.where(eligible)[0]
+        asked["count"] = count
+        return ids[torch.arange(count) % len(ids)][:count].unique()
+
+    moved = []
+    guide = SimpleNamespace(redundant=redundant, sources=sources, reset=lambda count: asked.update(reset=count),
+                            volume=SimpleNamespace(relocate=lambda: moved.append(1)))
+    densify = BindingDensifier(model, max_splats=total, guide=guide)
+    densify.grad2d_cnt += 3
+    stats = densify.step(opt)
+    # Donors are outer tissue alone, and one splat survives on every face that had any.
+    assert set(model.part_id.unique().tolist()) == set(torch.where(parts)[0].tolist())
+    assert asked["donors"].sum() < total and stats["n_pruned"] == asked["count"]
+    after = torch.bincount(model.binding, minlength=len(rig.F_np))
+    assert ((before > 0) == (after > 0)).all()
+    assert len(model.binding) == asked["reset"] <= total and moved == [1]
+    for part, old in zip((base_rig.PART_HAIR, base_rig.PART_CORNEA), static):
+        torch.testing.assert_close(model.mu_local[model.part_id == part].detach(), old)
+    for p in (model.mu_local, model.op_logit):
+        assert len(opt.state[p]["exp_avg"]) == len(model.binding)
+    assert model.mu_local.isfinite().all() and model.op_logit.isfinite().all()
+
+
+def test_face_cover_keeps_the_most_opaque_splat():
+    rig, field = _parent_fixture()
+    ids = np.r_[np.repeat(np.arange(8), 3), 8]
+    field = {k: v if k == "count" else v[ids] for k, v in field.items()}
+    field["count"] = np.int64(24)
+    field["o"] = np.linspace(0.1, 0.9, len(ids)).astype("f")
+    model = SurfHeadAvatar(rig, field, volumetric=True)
+    keep = BindingDensifier(model)._cover_faces(torch.zeros(len(model.binding), dtype=torch.bool))
+    for face in model.binding.unique():
+        rows = torch.where(model.binding == face)[0]
+        kept = rows[keep[rows]]
+        assert len(kept) == 1 and model.op_logit[kept] == model.op_logit[rows].max()

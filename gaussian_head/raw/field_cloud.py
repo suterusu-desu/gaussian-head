@@ -184,7 +184,8 @@ def reconstruct(W, K, points, colors, images, *, steps=4290, bg=0.802, holdout=D
         return result
 
 
-def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh=8, background=0.802):
+def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh=8, background=0.802,
+              error_budget=40_000):
     ensure_gsplat(ctx.gsplat_cuda_dir)
     W, K, x, rgb, frames = read_scene(scene, neutral)
     if not 0.5 <= background <= 1.0 or min(sh, fusion, steps) < 1:
@@ -198,7 +199,7 @@ def run_cloud(ctx, scene, neutral, out, *, matte=None, steps=4290, fusion=10, sh
     write_npz(out / "grown.npz", **first)
     print("Fusing additional views", flush=True)
     fit = train_freespace_3dgs(W, K, frames, x, rgb, init_cloud=first, holdout=hold,
-                               epochs=fusion, bg_value=background)
+                               epochs=fusion, bg_value=background, error_budget=error_budget)
     write_npz(out / "fused.npz", **fit)
     print("Fitting SH3", len(fit["x"]), flush=True)
     targets = np.load(matte, mmap_mode="c") if matte else frames

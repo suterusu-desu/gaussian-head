@@ -12,6 +12,7 @@ from ..volumetric.base_rig import OfficialGNMRig, PART_HAIR, PART_SKIN, PART_MOU
 from ..volumetric.context import file_sha256
 from ..volumetric.raster import ensure_gsplat
 from ..volumetric.train.data import SplitSpec
+from ..volumetric.train.error_volume import ErrorGuide, ErrorVolume
 from ..volumetric.train.losses import (
     build_glr_landmark_weights, fullres_dssim, glr729_reprojection_loss, sobel_edge_loss,
 )
@@ -354,8 +355,22 @@ def align_poses(model,bank,steps,*,polish):
             print("pose",step,"/",steps,"loss",round(total/len(batch),6),"seconds",round(time.monotonic()-start,1),flush=True)
     for p in model.parameters(): p.requires_grad_(True)
 
-def train_binding(model,bank,total_steps):
-    """Joint canonical and pose refinement, with adaptive splitting of moving surfaces."""
+def error_guide(model, bank, budget, steps, seed=12001):
+    """An error volume in the rest pose, each part carried by its nearest splat's triangle."""
+    with torch.no_grad():
+        b, rig = model.binding, model.rig
+        rest = rig.T_c[b] + torch.einsum('nij,nj->ni', rig.R_c[b], model.mu_local * rig.k_c[b][:, None])
+        distance = float(bank.W_neu[:, 2, 3].median())
+        pixel = 3.0 * distance / float(bank.K_neu[:, 0, 0].median())
+    volume = ErrorVolume(rest.cpu().numpy(), budget, pixel=pixel, distance=distance, steps=steps,
+                         anchor=b.cpu().numpy(), seed=seed, device=rig.device)
+    return ErrorGuide(volume, len(b), warmup=1200, eps=0.09, seed=seed)
+
+def train_binding(model,bank,total_steps,*,error_budget=40_000,splat_budget=None):
+    """Joint canonical and pose refinement, with adaptive splitting of moving surfaces.
+
+    An error volume keeps the splat count at `splat_budget`, by default its starting value.
+    """
     t_start=time.time()
     rig=model.rig
     rng = np.random.default_rng(12001)
@@ -374,6 +389,9 @@ def train_binding(model,bank,total_steps):
 
     densifier = BindingDensifier(model, grow_grad2d=0.00045, grow_scale_local=0.50,
                                  prune_opa=0.005, prune_scale_local=2.2, max_splats=555_000)
+    if error_budget:
+        densifier.guide = error_guide(model, bank, error_budget, 4 * 1200)
+        densifier.max_splats = splat_budget or len(model.binding)
 
     for step in range(1, total_steps + 1):
         opt.zero_grad(set_to_none=True)
@@ -407,6 +425,8 @@ def train_binding(model,bank,total_steps):
                 l_r = l_r + 1.5 * glr729_reprojection_loss(out['V_def'], W, K, bank.lm_idx, lm_w, g_xy, g_sig)
             ((l_p + l_r) * 0.25).backward()
             densifier.accumulate(out['meta'], 720, grad_scale=4.0)
+            if step <= 1200:
+                densifier.observe(out, W, K, tgt)
             step_photo += l_p.item() * 0.25
             step_reg += l_r.item() * 0.25
 
@@ -424,6 +444,8 @@ def train_binding(model,bank,total_steps):
             l_r = sum(regs.values())
             ((l_p + l_r) * 0.25).backward()
             densifier.accumulate(out['meta'], 720, grad_scale=4.0)
+            if step <= 1200:
+                densifier.observe(out, W, K, tgt)
             step_photo += l_p.item() * 0.25
             step_reg += l_r.item() * 0.25
 
@@ -532,7 +554,8 @@ def train_expression(model,bank,total_steps,additional=None):
     return deltas
 
 def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False,binding_only=False,
-               predicted=False,volumetric=False,closure=False,supplement_root=None):
+               predicted=False,volumetric=False,closure=False,supplement_root=None,
+               error_budget=40_000,splat_budget=None):
     if binding_only and resume:
         raise ValueError("Cannot resume and stop at the same binding checkpoint")
     stage1=1600 if stage1 is None else stage1
@@ -564,7 +587,7 @@ def run_parent(ctx,captures,out,*,align=400,stage1=None,stage2=None,resume=False
         load_stage1_into_model(model,bank,first)
     else:
         align_poses(model,bank,align,polish=False)
-        train_binding(model,bank,stage1)
+        train_binding(model,bank,stage1,error_budget=error_budget,splat_budget=splat_budget)
         _save(first,model,bank)
         if binding_only:
             return

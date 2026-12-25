@@ -26,6 +26,10 @@ def main(argv=None):
     cloud.add_argument("--fusion-epochs", type=int, default=10)
     cloud.add_argument("--sh-epochs", type=int, default=8)
     cloud.add_argument("--background", type=float, default=0.802)
+    for p in (cloud, parent):
+        p.add_argument("--error-volume", type=int, default=40_000, metavar="ELLIPSOIDS",
+                       help="Size of the error volume that places splats. 0 uses image gradients alone")
+    parent.add_argument("--splats", type=int, help="Fixed splat count, by default that of the attached field")
     attach.add_argument("--captures", type=Path, help="Calibrated stereo fits and mattes beside scene.npz by default")
     attach.add_argument("--guided-surface", action="store_true", help="Preserve the registered neutral surface")
     attach.add_argument("--surface-contact", action="store_true", help="Store posed lining and globe contact mode")
@@ -46,7 +50,8 @@ def main(argv=None):
         from .field_cloud import run_cloud
 
         run_cloud(ctx, args.scene, args.neutral, args.out, matte=args.matte, steps=args.steps,
-                  fusion=args.fusion_epochs, sh=args.sh_epochs, background=args.background)
+                  fusion=args.fusion_epochs, sh=args.sh_epochs, background=args.background,
+                  error_budget=args.error_volume)
     elif args.mode == "attach":
         from .field_attach import run_attach
 
@@ -58,7 +63,8 @@ def main(argv=None):
         run_parent(ctx, args.captures, args.out, align=args.align, stage1=args.stage1,
                    stage2=args.stage2, resume=args.resume, binding_only=args.binding_only,
                    predicted=args.predicted, volumetric=args.volume, closure=args.measured_closure,
-                   supplement_root=args.supplement_root)
+                   supplement_root=args.supplement_root, error_budget=args.error_volume,
+                   splat_budget=args.splats)
 
 
 if __name__ == "__main__":

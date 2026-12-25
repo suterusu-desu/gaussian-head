@@ -525,7 +525,7 @@ class SurfHeadAvatar(nn.Module):
             bg = self.bg if bg_override is None else bg_override
             packet = draw(means, quats, scales, opacities, colors, W, K, res, bg, m_surf,
                           regularize=distloss, absgrad=absgrad)
-            return dict(packet, V_def=V_def, delta_reg=delta_reg)
+            return dict(packet, V_def=V_def, delta_reg=delta_reg, geometry=(means, quats, scales, opacities))
         feat = torch.cat([colors, m_surf], dim=-1)         # (N, 4)
 
         from gsplat.rendering import rasterization_2dgs
@@ -555,6 +555,7 @@ class SurfHeadAvatar(nn.Module):
             'opacities': opacities,
             'V_def': V_def,
             'delta_reg': delta_reg,
+            'geometry': (means, quats, scales, opacities),
         }
 
     def regularization_losses(self, out: dict, use_dist: bool = True, use_normal: bool = True):

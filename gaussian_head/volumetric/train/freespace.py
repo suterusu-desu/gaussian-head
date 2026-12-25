@@ -22,6 +22,7 @@ import torch.nn.functional as F
 from ..raster import C0, T, ensure_gsplat
 from .backing import PhotographicBacking
 from .data import DEFAULT_NEUTRAL_CHECK
+from .error_volume import ErrorGuide, ErrorVolume, relocate_splats, subject_mask
 from .losses import at_rate, freespace_crit, make_optimizer
 
 
@@ -45,18 +46,21 @@ def _draw_freespace(
     eps: float = 0.15,
     *,
     with_alpha: bool = False,
-) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+    absgrad: bool = False,
+) -> torch.Tensor | tuple[torch.Tensor, ...]:
     rasterization, _ = ensure_gsplat()
     x, q, s, o, c = data[:5]
     degree = None
     if len(data) > 5:
         degree = 3
         c = torch.cat([((c - 0.5) / C0)[:, None], data[5]], 1)
-    rgb, a, _ = rasterization(
+    rgb, a, info = rasterization(
         x, q, s, o, c, W[None], K[None], res, res,
-        packed=False, eps2d=eps, near_plane=1.0, far_plane=5000.0, sh_degree=degree,
+        packed=False, eps2d=eps, near_plane=1.0, far_plane=5000.0, sh_degree=degree, absgrad=absgrad,
     )
     image = rgb[0] + (1.0 - a[0]) * bg
+    if absgrad:
+        return image, info["means2d"]
     return (image, a[0]) if with_alpha else image
 
 
@@ -73,8 +77,15 @@ def train_freespace_3dgs(
     bg_value: float = 0.8,
     device: str = "cuda",
     seed: int = 57,
+    error_budget: int = 40_000,
+    refine: tuple[int, int, int] = (300, 1800, 400),
 ) -> dict[str, np.ndarray]:
-    """Optimize a free-space multiview 3DGS field directly in capture-space millimeters."""
+    """Optimize a free-space multiview 3DGS field directly in capture-space millimeters.
+
+    With a nonzero `error_budget`, splats too faint to change any pixel move to
+    where a tomographic error volume finds the remaining error, over the
+    `refine` range of iterations. The number of splats stays fixed.
+    """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed + 36)
     dev = torch.device(device)
@@ -107,17 +118,43 @@ def train_freespace_3dgs(
 
     train_ids = [i for i in range(len(W)) if i not in holdout]
     res = int(images_u8.shape[1])
+    guide, step = None, 0
+    if error_budget:
+        distance = float(W[:, 2, 3].median())
+        volume = ErrorVolume(x.detach().cpu().numpy(), error_budget, pixel=3.0 * distance / float(K[:, 0, 0].median()),
+                             distance=distance, steps=refine[1], seed=seed, device=dev)
+        guide = ErrorGuide(volume, len(x), warmup=refine[0], seed=seed)
+        pull = x.new_zeros((len(x), 2))
     for ep in range(epochs):
         if ep in (5, 8):
             for g in opt.param_groups:
                 g["lr"] *= 0.52
         for j in rng.permutation(train_ids):
+            step += 1
             opt.zero_grad(set_to_none=True)
             a = field()
-            pred = _draw_freespace(a, W[j], K[j], bg, res=res)
-            loss = freespace_crit(pred, src[j].float() / 255.0) + 0.0015 * torch.relu(a[2].amax(1) - 4.0).mean()
+            watch = guide is not None and step <= refine[1]
+            pred = _draw_freespace(a, W[j], K[j], bg, res=res, absgrad=watch)
+            if watch:
+                pred, means = pred
+            target = src[j].float() / 255.0
+            loss = freespace_crit(pred, target) + 0.0015 * torch.relu(a[2].amax(1) - 4.0).mean()
             loss.backward()
             opt.step()
+            if watch:
+                grad = means.absgrad[0].norm(dim=-1)
+                pull += torch.stack((grad, (grad > 0).float()), 1)
+                guide.observe(*a[:4], W[j], K[j], pred, target, weight=subject_mask(target, bg_value))
+                if step >= refine[0] and step % refine[2] == 0:
+                    everything = torch.ones(len(x), dtype=torch.bool, device=dev)
+                    idle = guide.redundant(everything)
+                    sources = guide.sources(pull[:, 0] / pull[:, 1].clamp_min(1.0), int(idle.sum()), ~idle)
+                    relocate_splats([x, q, s, o, c], opt, sources, torch.where(idle)[0][:len(sources)])
+                    guide.volume.relocate()
+                    if step < refine[0] + refine[2] or step + refine[2] > refine[1]:
+                        print("Relocated", len(sources), "of", len(x), "splats at", step, flush=True)
+                    guide.reset(len(x))
+                    pull.zero_()
 
     with torch.no_grad():
         a = field()
