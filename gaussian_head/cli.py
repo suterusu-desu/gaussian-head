@@ -212,6 +212,19 @@ def build_parser() -> argparse.ArgumentParser:
         "volumetric-stages",
         help="Print the 10-stage volumetric training pipeline registry",
     )
+
+    p_eb = sub.add_parser(
+        "export-bundle",
+        help="Export neutral cameras, free-space splats, and optional frames as a gaussian-capture splat-bundle",
+    )
+    p_eb.add_argument("run", type=Path, help="Raw reconstruction run directory")
+    p_eb.add_argument("--out", type=Path, required=True, help="Output splat-bundle directory")
+    p_eb.add_argument("--scene", type=Path, help="Override capture/scene.npz path")
+    p_eb.add_argument("--cloud", type=Path, help="Override field/cloud.npz path")
+    p_eb.add_argument("--neutral", type=Path, help="Override capture/neutral.npy path")
+    p_eb.add_argument("--resolution", nargs=2, type=int, metavar=("WIDTH", "HEIGHT"))
+    p_eb.add_argument("--save-frames", action="store_true", help="Write calibrated PNG frames into the bundle")
+    p_eb.add_argument("--no-ply", action="store_true", help="Skip writing splat.ply alongside splat.npz")
     return app
 
 
@@ -394,6 +407,19 @@ def execute(args: argparse.Namespace) -> dict[str, Any]:
         from .volumetric.train import PIPELINE_STAGES
 
         return {"stages": [{"id": k, "description": desc} for k, desc in PIPELINE_STAGES]}
+    if op == "export-bundle":
+        from .bundle_export import export_splat_bundle
+
+        return export_splat_bundle(
+            args.run,
+            args.out,
+            scene=args.scene,
+            cloud=args.cloud,
+            neutral=args.neutral,
+            resolution=tuple(args.resolution) if args.resolution is not None else None,
+            save_frames=args.save_frames,
+            export_ply=not args.no_ply,
+        )
     raise ValueError(f"Unknown gaussian-head operation: {op!r}")
 
 

@@ -2,7 +2,7 @@
 
 For a completed full-head build with separate smile and open-vowel holds, the [measured oral field](measured-oral.md) keeps the actor's existing jaw controls and fits the material on CPU.
 
-An oral fit adds measured crown surfaces, aperture-dependent light, local gingival colour and a jaw correction to an existing volumetric actor. The surfaces use the actor's original rigid Gaussian slots. Upper crowns stay in the head frame and lower crowns follow the measured jaw transform. The runtime uses current anatomy and keeps no image, frame index or camera lookup.
+An oral fit adds measured crown surfaces, aperture-dependent light, local gingival color and a jaw correction to an existing volumetric actor. The surfaces use the actor's original rigid Gaussian slots. Upper crowns stay in the head frame and lower crowns follow the measured jaw transform. The runtime uses current anatomy and keeps no image, frame index or camera lookup.
 
 ## Inputs
 
@@ -33,7 +33,7 @@ python -B -m gaussian_head.volumetric.oral_field `
 
 Omit `--sweeps` to use the original capture alone. Omit `--evaluate` to skip evaluation. The default `--views 192` limits the diverse training observations. The evaluator uses all reserved rows. Each stage runs in an isolated CPU process. Allow several GB of memory and space for private ray caches. Keep the source files, measurements, checkpoint, calibration dependencies and solver code unchanged throughout the run.
 
-The optional study reads the declared `laugh` entry in `sweeps/inputs.json` and its `laugh/registration.npz`. It verifies video and rest mesh SHA-256 values and the subject hash when available. The registration needs ordered raw frame indices `f`, native pixel-edge world-to-camera matrices `W[N,4,4]`, intrinsics `K[N,3,3]`, angles `yaw[N]` in degrees, landmarks `xy[N,478,2]`, complementary boolean `train` and `hold` masks and scalar hexadecimal `source_sha256` and `rest_sha256`. Only the permitted training views contribute to the measured arch contours and aperture constraint. The original capture supplies all colour.
+The optional study reads the declared `laugh` entry in `sweeps/inputs.json` and its `laugh/registration.npz`. It verifies video and rest mesh SHA-256 values and the subject hash when available. The registration needs ordered raw frame indices `f`, native pixel-edge world-to-camera matrices `W[N,4,4]`, intrinsics `K[N,3,3]`, angles `yaw[N]` in degrees, landmarks `xy[N,478,2]`, complementary boolean `train` and `hold` masks and scalar hexadecimal `source_sha256` and `rest_sha256`. Only the permitted training views contribute to the measured arch contours and aperture constraint. The original capture supplies all color.
 
 ## Use the fit
 
@@ -53,7 +53,7 @@ Build a fresh bundle from the updated source manifest if distributing a hash-loc
 python -m gaussian_head.volumetric.bundle D:\work\final\actor-with-oral.json --out D:\work\bundle-with-oral
 ```
 
-`VolumetricStage` installs the field before live acceleration and graph capture. An omitted key keeps the previous behaviour. The material hook outputs the same native position, covariance, opacity and RGB tensor shapes. The jaw correction affects independent controls. Direct registered expressions retain their original GNM vectors. For an isolated comparison on an unconfigured stage constructed with `graph=False`, call `gaussian_head.volumetric.oral_field.install(stage, path, jaw=False)` for material only or pass `material=False` for jaw only. Install once before capturing the stage.
+`VolumetricStage` installs the field before live acceleration and graph capture. An omitted key keeps the previous behavior. The material hook outputs the same native position, covariance, opacity and RGB tensor shapes. The jaw correction affects independent controls. Direct registered expressions retain their original GNM vectors. For an isolated comparison on an unconfigured stage constructed with `graph=False`, call `gaussian_head.volumetric.oral_field.install(stage, path, jaw=False)` for material only or pass `material=False` for jaw only. Install once before capturing the stage.
 
 ## Review
 

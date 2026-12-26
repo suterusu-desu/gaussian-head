@@ -7,7 +7,7 @@ Build controllable **GNM v4 heads** from multi-view video on top of [gaussian-ca
 | **Volumetric 3DGS head** | Relightable, animatable 3DGS head driven by OpenXR/PCA controls or recorded takes, with live Studio viewer and glTF export | End-to-end video pipeline | [`raw`](gaussian_head/raw), [`volumetric`](gaussian_head/volumetric) · [Walkthrough](docs/WALKTHROUGH.md) |
 | **GNM v4 mesh & lookdev suite** | Fitted neutral & posed GNM v4 mesh with SH albedo/take-light separation, optical skin/eye/lip shading, brows/lashes, and Blender assembly | Modular CLI & Python workshop (stage-by-stage) | [`mesh`](gaussian_head/mesh) · [Mesh tools](docs/MESH.md) |
 
-Companion repositories: [gaussian-capture](https://github.com/suterusu-desu/gaussian-capture) (cameras & free-space splats) · [gaussian-hair](https://github.com/suterusu-desu/gaussian-hair) (head-agnostic 3DGS-to-strands hair).
+Companion repositories: [gaussian-capture](https://github.com/suterusu-desu/gaussian-capture) (cameras & free-space splats) · [gaussian-hair](https://github.com/suterusu-desu/gaussian-hair) (head-agnostic 3DGS-to-strands hair). Export any run's calibrated neutral cameras, splats, and frames for downstream consumers with `gaussian-head export-bundle <run_dir> --out <bundle_dir> --save-frames`.
 
 ## Install
 

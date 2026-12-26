@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  cpu-tests:
+    runs-on: ubuntu-latest
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout gaussian-head
+        uses: actions/checkout@v4
+        with:
+          path: gaussian-head
+
+      - name: Checkout gaussian-capture
+        uses: actions/checkout@v4
+        with:
+          repository: suterusu-desu/gaussian-capture
+          path: gaussian-capture
+
+      - name: Install headless system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1 libegl1 libxkbcommon0 libdbus-1-3 libxcb-cursor0
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12 environment
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/cpu torch
+          uv pip install --python .venv/bin/python -e ./gaussian-capture -e "./gaussian-head[dev,mesh,ui,review]"
+
+      - name: Lint
+        working-directory: gaussian-head
+        run: uvx ruff check --select F821 gaussian_head tests
+
+      - name: Test
+        working-directory: gaussian-head
+        run: ../.venv/bin/pytest -q
+
+      - name: Build package
+        working-directory: gaussian-head
+        run: uv build --out-dir dist-ci
