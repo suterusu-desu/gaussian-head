@@ -2,7 +2,7 @@
 
 The expression fit changes how **Live** jaw, smile, frown and blink commands drive a particular head. The chin and throat controls add four independent displacements. [Source-driven replay](#replay-missing-gaze-transitions) can recover blinks between registered fixations in the gaze study. These options leave the source videos, training split and saved performances unchanged.
 
-Start from a completed [full-head reconstruction](FULL_HEAD.md#optional-multiview-skin-calibration). The commands use the [render environment](../README.md#2-set-up-the-two-python-environments), `$run` for the run directory and `$gh` for the CLI. Use a new output directory for each pass, keep the original files in place and pass the latest `actor.json` to the next step. Finish these steps before packaging.
+Start from a completed [full-head reconstruction](FULL_HEAD.md#optional-multiview-skin-calibration). The commands use the [render environment](WALKTHROUGH.md#2-set-up-the-two-python-environments), `$run` for the run directory and `$gh` for the CLI. Use a new output directory for each pass, keep the original files in place and pass the latest `actor.json` to the next step. Finish these steps before packaging.
 
 ## Drive a head from another performer's GNM fit
 
@@ -26,7 +26,7 @@ adapter = DirectDrive.load(root / "direct.npz", stage.ctx)
 rgb = stage.render_direct(adapter, expression, opening, gaze, W, K, rest=source_rest)
 ```
 
-For an intermediate refine checkpoint, calculate `poses = adapter.map(expressions, openings, rest=source_rest)` and feed those poses directly to the field with their corresponding gaze and camera rows. Filter invalid source frames first and keep cuts explicit. Do not map twice. Leave native Muse replay, OpenXR and sliders on their original paths.
+For an intermediate refine checkpoint, calculate `poses = adapter.map(expressions, openings, rest=source_rest)` and feed those poses directly to the field with their corresponding gaze and camera rows. Filter invalid source frames first and keep cuts explicit. Do not map twice. Leave native capture replay, OpenXR and sliders on their original paths.
 
 The adapter uses the subject's measured blink direction near closure and a weighted least-squares projection toward familiar coefficients. The 2.8 mm overlap is an empirical GNM target for this training convention. Check it on each new subject. It is applied in coefficient space before learned deformation. Confirm closure on held squeezes, independent winks and releases from the front and both sides. Verify open-eye shape, lip travel, chin shading and the full hairline in motion before changing the rig.
 

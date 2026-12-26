@@ -13,7 +13,6 @@ import torch
 
 from gaussian_head.cli import build_parser, execute
 from gaussian_head.dataset import load_capture, make_synthetic_rig
-from gaussian_head.fit import fit_capture
 from gaussian_head.losses import (
     fullres_dssim,
     highfreq_radius_loss,
@@ -30,7 +29,7 @@ from gaussian_head.model import (
 )
 from gaussian_head.rig import PART_HAIR, PART_SKIN
 from gaussian_head.studio import build_external_command
-from gaussian_head.train import calibrate_controls, shield_subspace, train_canonical, train_response
+from gaussian_head.train import shield_subspace
 from gaussian_head.verify import (
     amplified_diff_rgb,
     audit_anatomical_band_motion,
@@ -148,7 +147,7 @@ def test_response_neutral_exact_zero_hair_lock_skin_tangent_lock_and_checkpoint_
     assert torch.allclose(ev_act.colors, ev_rt.colors, atol=1e-5)
 
 
-def test_anti_blindfold_catches_rogue_skin_hairline_jump() -> None:
+def test_whole_head_verify_catches_rogue_skin_hairline_jump() -> None:
     """Negative test: rogue PART_SKIN splat jumping > 0.10 mm in the hairline band MUST fail."""
     x_rest = np.array(
         [
@@ -302,7 +301,7 @@ def test_full_end_to_end_pipeline_and_cli(tmp_path: Path) -> None:
     disp_sh = np.linalg.norm(np.tensordot(shielded[: len(B_up)], B_up[:, protected], axes=1))
     assert disp_sh < disp_orig
 
-    # 6. Anti-blindfold verify --render writes receipt + actual uncropped 0°/±30° 6× diff plates.
+    # 6. Whole-head verify --render writes receipt + actual uncropped 0°/±30° 6× diff plates.
     v_res = _run_cli(["verify", str(proj_dir), "--render", "--resolution", "32", "--device", "cpu"])
     assert v_res["passed"] is True
     assert v_res["checks"]["cranial_blink_band_gate"] is True

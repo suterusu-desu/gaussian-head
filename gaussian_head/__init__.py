@@ -2,7 +2,7 @@
 
 MIT-licensed, character-agnostic differentiable PyTorch + gsplat core, full GNM v4 FK/LBS
 and collision constraints, meridional Snell corneal refraction, Stage 1-2 training pipeline,
-anti-blindfold full-head verification, and live Qt6 studio viewer.
+whole-head verification, and live Qt6 studio viewer.
 
 Uses lazy submodule resolution (PEP 562) so pure-JAX/GNM sidecar environments can run
 `gaussian-head fit --backend gnm-v4` without requiring PyTorch to be installed alongside JAX.

@@ -1,6 +1,6 @@
 # Architecture & Verification Contract
 
-This document specifies the coordinate conventions, mathematical deformation pipeline, volumetric 3DGS model, ocular optics, and anti-blindfold verification invariants implemented in `gaussian-head`.
+This document specifies the coordinate conventions, mathematical deformation pipeline, volumetric 3DGS model, eye optics and whole-head checks implemented in `gaussian-head`.
 
 ## 1. Coordinate Frames & Anatomical Taxonomy
 
@@ -72,7 +72,7 @@ This document specifies the coordinate conventions, mathematical deformation pip
 - **CUDA Graph Replay (`InferenceEngine`):**
   On CUDA devices, captures the complete deformation + response + optics evaluation graph (using branchless cofactor inverses and zero GPU-CPU syncs) and asserts tight eager parity (`< 1e-3`) before enabling low-latency replay.
 
-## 4. Anti-Blindfold Verification Contract (`gaussian_head/verify.py`)
+## 4. Whole-Head Verification (`gaussian_head/verify.py`)
 
 `gaussian-head verify` fails closed (`exit 2`) unless every contract gate passes:
 

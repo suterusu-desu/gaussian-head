@@ -134,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ver = sub.add_parser(
         "verify",
-        help="Run fail-closed anti-blindfold verification gates and optional uncropped multi-yaw renders",
+        help="Check the whole head for unwanted motion and optionally render it from several angles",
     )
     p_ver.add_argument("project", type=Path, help="Private project folder or gaussian_head.json")
     p_ver.add_argument("--checkpoint", help="Declared checkpoint name to verify")

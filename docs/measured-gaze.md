@@ -14,7 +14,7 @@ Start looking straight ahead, with a neutral expression. Hold, then look up and 
 
 Start with the [full-head motion pass](FULL_HEAD.md#motion) and its `--blink` option. You can use a later variant from the same run that retained those controls. Use the unpackaged actor before adding another `calibration.ocular`. Keep the input actor and its entire build tree in place. The [other ocular workflow](ocular.md) produces a separate calibration for the same slot.
 
-The [render environment](../README.md#2-set-up-the-two-python-environments) needs the raw dependencies, gsplat and a local C++17 compiler accepting GCC flags. The CPU optical integrator uses `g++` by default. Set `CXX` to the full path of a compatible compiler if necessary. Choose a new private output directory each time.
+The [render environment](WALKTHROUGH.md#2-set-up-the-two-python-environments) needs the raw dependencies, gsplat and a local C++17 compiler accepting GCC flags. The CPU optical integrator uses `g++` by default. Set `CXX` to the full path of a compatible compiler if necessary. Choose a new private output directory each time.
 
 ```powershell
 $work = "D:\head-work"

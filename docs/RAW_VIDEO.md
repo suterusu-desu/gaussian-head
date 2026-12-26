@@ -283,7 +283,7 @@ measurements and `identity.jpg` shows whole photographs next to the renders.
 Look at the picture even when the numbers pass.
 
 The appearance stage can likewise run one pass at a time. With the
-[README variables](../README.md#2-set-up-the-two-python-environments),
+[walkthrough variables](WALKTHROUGH.md#2-set-up-the-two-python-environments),
 use the following loop in place of the ordinary appearance stage. Resume
 at the first unfinished name, preserving each preceding checkpoint.
 Continue at `controls` after `cervical`.
@@ -301,7 +301,7 @@ A successful build alone provides no visual qualification.
 ## Additional camera and expression studies
 
 These experiments leave the eleven-video build intact. Use the
-[README variables](../README.md#2-set-up-the-two-python-environments).
+[walkthrough variables](WALKTHROUGH.md#2-set-up-the-two-python-environments).
 After the primary build, fit oral and ocular detail using only its footage.
 The oral and [ocular calibration](ocular.md) steps use the CPU on the primary eleven videos.
 Adding high or lateral gaze studies uses CUDA for the additional camera renders.
@@ -384,7 +384,7 @@ landmark archives require fresh detection and downstream fitting.
 
 Lid landmarks follow tissue, so they cannot certify lid contact. Check the visible
 slit and the corresponding 3D margin on fast blinks and on the reverse
-part of the closed-eye sweep. The [full video review](../README.md#review-every-original-frame)
+part of the closed-eye sweep. The [full video review](WALKTHROUGH.md#review-every-original-frame)
 retains all 2,592 source times, including gaps between registered poses.
 
 Compare consecutive frames at native timing against the capture and a

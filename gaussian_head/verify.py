@@ -1,4 +1,4 @@
-"""Anti-blindfold full-head verification gate, multi-camera renderer, and amplified diff plates.
+"""Whole-head verification gate, multi-camera renderer, and amplified diff plates.
 
 Mechanical verification rules:
 1. Uncropped multi-camera sweeps (default 0, -30, +30 deg yaw) keeping crown, hairline,
@@ -242,7 +242,7 @@ def audit_model_invariants(
     max_cranial_blink_px: float = 0.25,
     max_dental_nonrigid_mm: float = 0.05,
 ) -> dict[str, Any]:
-    """Run full anti-blindfold geometric audits on a loaded PyTorch VolumetricGaussianHead.
+    """Run whole-head geometric audits on a loaded PyTorch VolumetricGaussianHead.
 
     Checks:
     1. Pure blink from neutral over all splats in the geometric cranial/hairline band.
