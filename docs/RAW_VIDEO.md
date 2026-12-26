@@ -140,7 +140,7 @@ Allow hours for the full optimization. Training runs on the local machine.
 ```powershell
 python -m gaussian_head.raw ../private/footage.json --out ../private/build --gnm-python ../prediction/Scripts/python.exe
 python -m gaussian_head.volumetric.train inspect ../private/build/capture.json
-gaussian-head volumetric-studio ../private/build/final/actor.json --tracks ../private/build/playback/playback.json
+gaussian-head-actor volumetric-studio ../private/build/final/actor.json --tracks ../private/build/playback/playback.json
 ```
 
 Omit `--gnm-python` for a single environment. The initial manifest rejects

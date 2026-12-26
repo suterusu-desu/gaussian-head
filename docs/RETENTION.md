@@ -50,7 +50,7 @@ List the calibration files explicitly before bundling. The command copies data a
 python -m gaussian_head.volumetric.bundle ../private/runtime.json --out ../private/approved
 $env:GAUSSIAN_HEAD_GNM_MODEL = "D:/models/v4_0/gnm_head.npz"
 $env:GAUSSIAN_HEAD_VERTEX_GROUPS = "D:/models/v4_0/vertex_groups"
-gaussian-head volumetric-studio ../private/approved/actor.json --test --out ../private/qt-check
+gaussian-head-actor volumetric-studio ../private/approved/actor.json --test --out ../private/qt-check
 ~~~
 
 The destination runtime verifies data hashes on load. Use the same external dependencies. If your gsplat build needs a separate extension directory, set `GSPLAT_CUDA_DIR`. Qualify the copy in a clean process with the original private project absent from the import path.
@@ -60,9 +60,9 @@ The destination runtime verifies data hashes on load. Use the same external depe
 Use the registered [capture descriptor](VOLUMETRIC_TRAINING.md). A matched view uses its recorded lens, pose and body motion without the portrait fade. A neutral view has zero expression, centered gaze and no shoulder drive. RGB observations enter the comparison after rendering. A disjoint training split within a previously fitted actor is a regression test. The source may have influenced the original weights or tracking solution.
 
 ~~~powershell
-gaussian-head volumetric-replay ../private/approved/actor.json ../private/capture.json --out ../private/native --reference ../private/reference.npy
+gaussian-head-actor volumetric-replay ../private/approved/actor.json ../private/capture.json --out ../private/native --reference ../private/reference.npy
 python -m gaussian_head.volumetric.review compare ../private/capture.json ../private/native --out ../private/movies
-gaussian-head volumetric-verify ../private/approved/actor.json --out ../private/fixed
+gaussian-head-actor volumetric-verify ../private/approved/actor.json --out ../private/fixed
 python -m gaussian_head.volumetric.review controls ../private/approved/actor.json --out ../private/free
 ~~~
 

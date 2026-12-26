@@ -8,7 +8,7 @@ from PIL import Image
 import pytest
 import torch
 
-from gaussian_head.volumetric.parity import fixed_blink_audit, unmasked_band_displacement_audit
+from gaussian_head_actor.volumetric.parity import fixed_blink_audit, unmasked_band_displacement_audit
 
 
 class _Stage:
@@ -56,7 +56,7 @@ class _Stage:
 
 
 def test_control_movies_preserve_projected_scale_and_reject_missing_neck(monkeypatch):
-    from gaussian_head.volumetric.review import CONTROL_SIZE, full_control
+    from gaussian_head_actor.volumetric.review import CONTROL_SIZE, full_control
 
     stage = _Stage()
     q = {"yaw": 3, "zoom": .88}
@@ -158,8 +158,8 @@ def test_an_upper_strand_with_a_skin_label_cannot_hide_above_the_hairline_band()
 
 
 def test_padded_audit_preserves_previous_camera_focal_length():
-    from gaussian_head.volumetric.parity import AUDIT_RESOLUTION, AUDIT_ZOOM
-    from gaussian_head.volumetric.raster import make_stage_cam
+    from gaussian_head_actor.volumetric.parity import AUDIT_RESOLUTION, AUDIT_ZOOM
+    from gaussian_head_actor.volumetric.raster import make_stage_cam
 
     W, K = make_stage_cam(30, res=800, zoom=0.94, device=None)
     W1, K1 = make_stage_cam(30, res=AUDIT_RESOLUTION, zoom=AUDIT_ZOOM, device=None)

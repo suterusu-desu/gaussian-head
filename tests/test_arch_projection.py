@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.raw.arch_projection import ArchProjection
+from gaussian_head_actor.raw.arch_projection import ArchProjection
 
 
 def dental_fixture():

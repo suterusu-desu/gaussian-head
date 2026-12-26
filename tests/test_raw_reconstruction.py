@@ -3,10 +3,10 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.orbits import complete_model, pairs_for
-from gaussian_head.raw.prediction import keyframes
-from gaussian_head.raw.prepare import matte, BACKGROUND
-from gaussian_head.raw.registration import drivers
+from gaussian_head_actor.raw.orbits import complete_model, pairs_for
+from gaussian_head_actor.raw.prediction import keyframes
+from gaussian_head_actor.raw.prepare import matte, BACKGROUND
+from gaussian_head_actor.raw.registration import drivers
 
 
 def test_fine_foreground_and_flat_plate():

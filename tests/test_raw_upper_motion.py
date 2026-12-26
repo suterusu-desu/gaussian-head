@@ -7,14 +7,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gaussian_head.raw import (
+from gaussian_head_actor.raw import (
     upper_basis,
     upper_cheek,
     upper_motion,
     upper_solve,
     upper_tracks,
 )
-from gaussian_head.volumetric.context import AssetContext, file_sha256
+from gaussian_head_actor.volumetric.context import AssetContext, file_sha256
 
 
 def test_press_limits_compression_without_displacing_the_cheeks_or_lid_margin():
@@ -47,7 +47,7 @@ def test_reject_flip_clipped_hold_and_short_studies():
 
 
 def test_reject_border_contamination_on_an_intermediate_frame(monkeypatch):
-    from gaussian_head.raw import prepare
+    from gaussian_head_actor.raw import prepare
 
     def movie(path, count):
         for frame in range(count):

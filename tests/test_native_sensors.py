@@ -6,14 +6,14 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.framing import sensor_intrinsics
-from gaussian_head.raw.head_frame import HeadFrame
-from gaussian_head.volumetric.train.data import load_portraits
-from gaussian_head.volumetric.train.portrait import Portraits
+from gaussian_head_actor.raw.framing import sensor_intrinsics
+from gaussian_head_actor.raw.head_frame import HeadFrame
+from gaussian_head_actor.volumetric.train.data import load_portraits
+from gaussian_head_actor.volumetric.train.portrait import Portraits
 
 
 def test_native_contours_restore_coordinates_and_distances_but_preserve_confidence(tmp_path):
-    from gaussian_head.raw.measure_contours import held_plate, to_registration
+    from gaussian_head_actor.raw.measure_contours import held_plate, to_registration
 
     np.save(tmp_path / "native1.npy", np.zeros((1, 960, 720, 3), dtype=np.uint8))
     K = np.array([[400, 0, 360], [0, 400, 360], [0, 0, 1.0]], "f")

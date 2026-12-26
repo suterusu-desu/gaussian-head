@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.finish import difference, merge
-from gaussian_head.raw.playback import confidence, rows
+from gaussian_head_actor.raw.finish import difference, merge
+from gaussian_head_actor.raw.playback import confidence, rows
 
 
 def test_two_fits_cannot_silently_reset_parent_or_each_other():

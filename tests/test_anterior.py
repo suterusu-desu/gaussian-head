@@ -8,15 +8,15 @@ import pytest
 import torch
 from scipy.interpolate import RectBivariateSpline
 
-from gaussian_head.raw.mandible.envelope import (
+from gaussian_head_actor.raw.mandible.envelope import (
     compression,
     depth_constraint,
     intersection,
     layout,
     surface,
 )
-from gaussian_head.raw.mandible.profile import neighbourhood, orbit, signal, solve
-from gaussian_head.volumetric.anterior import Anterior, elevation, features, incidence
+from gaussian_head_actor.raw.mandible.profile import neighbourhood, orbit, signal, solve
+from gaussian_head_actor.volumetric.anterior import Anterior, elevation, features, incidence
 
 
 def camera():

@@ -8,9 +8,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric import upper_material as material
-from gaussian_head.volumetric import upper_motion as upper
-from gaussian_head.volumetric.base_rig import SCLERA_SIDE_INDICES
+from gaussian_head_actor.volumetric import upper_material as material
+from gaussian_head_actor.volumetric import upper_motion as upper
+from gaussian_head_actor.volumetric.base_rig import SCLERA_SIDE_INDICES
 
 
 def calibration():
@@ -234,7 +234,7 @@ def test_orbital_binding_never_extends_to_the_lower_face_or_back_of_the_head():
 
 def test_true_row_order_across_the_brow_and_lid_during_press_and_blink():
     """Check the moved centres directly, independently of the bounded covariance transform."""
-    from gaussian_head.raw.upper_cheek import compress
+    from gaussian_head_actor.raw.upper_cheek import compress
 
     data = calibration()
     data["version"] = np.array(2)

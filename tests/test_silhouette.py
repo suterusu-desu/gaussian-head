@@ -7,17 +7,17 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.silhouette import transfer
-from gaussian_head.volumetric.context import file_sha256
-from gaussian_head.volumetric.silhouette import (
+from gaussian_head_actor.raw.silhouette import transfer
+from gaussian_head_actor.volumetric.context import file_sha256
+from gaussian_head_actor.volumetric.silhouette import (
     Body, Visibility, configure, direction_score, sheet_response,
 )
-from gaussian_head.volumetric.silhouette.contour import distance_and_radius, fit, lobe
-from gaussian_head.volumetric.silhouette.evidence import (
+from gaussian_head_actor.volumetric.silhouette.contour import distance_and_radius, fit, lobe
+from gaussian_head_actor.volumetric.silhouette.evidence import (
     Evidence, optical_excess, sheet_model, transmission,
 )
-from gaussian_head.volumetric.silhouette.refine import pack
-from gaussian_head.volumetric.skin_neck import Collar, _collar_rotation
+from gaussian_head_actor.volumetric.silhouette.refine import pack
+from gaussian_head_actor.volumetric.skin_neck import Collar, _collar_rotation
 
 
 def test_density_is_additive_even_beyond_saturation():

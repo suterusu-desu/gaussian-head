@@ -10,7 +10,7 @@ checkpoints and any derived renders outside the repository.
 Use `python -m gaussian_head.volumetric.train register` to refine a calibrated 383-D driver. This stage takes five dynamic takes and four held view sets. Its output is a new `tracks.npz` containing expressions, gaze and cameras. The intermediate passes also store projected feature tracks. To evaluate the result, set `driver` in a **copy** of the capture descriptor to the new archive path.
 
 ~~~sh
-gaussian-head fit project --capture take5 --subject-basis neutral.npz
+gaussian-head-actor fit project --capture take5 --subject-basis neutral.npz
 python -m gaussian_head.volumetric.train register actor.json capture.json --render-driver mobile/driver.npz --flow mobile-residual.npy --prediction 5 take5/gnm_v4_fits.npz --out registered
 ~~~
 

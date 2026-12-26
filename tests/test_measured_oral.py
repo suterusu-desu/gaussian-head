@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.measured_oral import carrier, clearance, exposure, prepare
-from gaussian_head.raw.measured_oral.__main__ import calibrate, offsets
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.oral_field import configure, install
-from gaussian_head.volumetric.oral_field.reference import estimate
-from gaussian_head.volumetric.oral_field.runtime import signature
+from gaussian_head_actor.raw.measured_oral import carrier, clearance, exposure, prepare
+from gaussian_head_actor.raw.measured_oral.__main__ import calibrate, offsets
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.oral_field import configure, install
+from gaussian_head_actor.volumetric.oral_field.reference import estimate
+from gaussian_head_actor.volumetric.oral_field.runtime import signature
 
 
 class Finish(torch.nn.Module):
@@ -317,7 +317,7 @@ def test_reject_non_training_rows_and_stale_outputs(tmp_path):
 
 
 def opposed_fixture(path):
-    from gaussian_head.volumetric.oral_field.opposed import PRIOR
+    from gaussian_head_actor.volumetric.oral_field.opposed import PRIOR
 
     stage, payload, state, pose = fixture(path)
     a = stage.net.A

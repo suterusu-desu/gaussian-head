@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from gaussian_head.raw.pipeline import input_files, initialize, run, steps
+from gaussian_head_actor.raw.pipeline import input_files, initialize, run, steps
 
 
 def inputs(tmp_path):
@@ -156,8 +156,8 @@ def test_parent_pass_is_scoped_to_one_checkpoint(tmp_path, monkeypatch):
 
 
 def test_shared_appearance_reuses_each_preceding_actor_in_schedule_order(tmp_path):
-    from gaussian_head.raw.appearance import SCHEDULE
-    from gaussian_head.raw.pipeline import APPEARANCE_PASSES, appearance_command
+    from gaussian_head_actor.raw.appearance import SCHEDULE
+    from gaussian_head_actor.raw.pipeline import APPEARANCE_PASSES, appearance_command
 
     config, _ = inputs(tmp_path)
     full = steps(input_files(config))["appearance"]
@@ -178,7 +178,7 @@ def test_shared_appearance_reuses_each_preceding_actor_in_schedule_order(tmp_pat
 
 
 def test_raw_study_requires_distinct_footage_bound_to_subject(tmp_path):
-    from gaussian_head.raw.sweeps import sources
+    from gaussian_head_actor.raw.sweeps import sources
 
     config, _ = inputs(tmp_path)
     root = tmp_path / "run"

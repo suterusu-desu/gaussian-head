@@ -6,14 +6,14 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.appearance import _validate_model, schedule
-from gaussian_head.raw.appearance_calibration import (
+from gaussian_head_actor.raw.appearance import _validate_model, schedule
+from gaussian_head_actor.raw.appearance_calibration import (
     crease_profile,
     estimate_specular,
     find_glint,
     measure_lighting,
 )
-from gaussian_head.raw.appearance_eyes import reflected_moments
+from gaussian_head_actor.raw.appearance_eyes import reflected_moments
 
 
 def test_crease_profile_suppresses_uniform_tone_and_horizontal_gradient():

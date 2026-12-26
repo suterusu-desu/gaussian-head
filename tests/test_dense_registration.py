@@ -8,8 +8,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from gaussian_head.raw import pipeline
-from gaussian_head.raw.dense_bundle import (
+from gaussian_head_actor.raw import pipeline
+from gaussian_head_actor.raw.dense_bundle import (
     Grid,
     adjust,
     adjust_thinned,
@@ -21,9 +21,9 @@ from gaussian_head.raw.dense_bundle import (
     refine_depth,
     reliability,
 )
-from gaussian_head.raw.dense_feature import FeatureMatcher, discriminant, load_backbone
-from gaussian_head.raw.dense_match import Matcher, subject
-from gaussian_head.raw.dense_register import GAPS, Views, follow_clips, register
+from gaussian_head_actor.raw.dense_feature import FeatureMatcher, discriminant, load_backbone
+from gaussian_head_actor.raw.dense_match import Matcher, subject
+from gaussian_head_actor.raw.dense_register import GAPS, Views, follow_clips, register
 
 RADII = np.array([75.0, 105.0, 90.0])
 

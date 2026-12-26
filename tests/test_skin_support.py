@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.diagonal_gaze import down_follow
-from gaussian_head.raw.skin_support import driver_support, regression, schedule, solve
-from gaussian_head.volumetric.context import file_sha256
-from gaussian_head.volumetric.skin_support import SkinSupport, uncertainty
+from gaussian_head_actor.raw.diagonal_gaze import down_follow
+from gaussian_head_actor.raw.skin_support import driver_support, regression, schedule, solve
+from gaussian_head_actor.volumetric.context import file_sha256
+from gaussian_head_actor.volumetric.skin_support import SkinSupport, uncertainty
 
 
 def test_observations_are_occlusion_weighted_and_robust():
@@ -59,7 +59,7 @@ def test_far_camera_or_motion_strictly_less_supported():
 
 
 def test_missing_down_diagonals_count_the_rest_pose_once(monkeypatch):
-    from gaussian_head.raw import control_evidence
+    from gaussian_head_actor.raw import control_evidence
 
     sequence = SimpleNamespace(
         ranges={4: (0, 8), 8: (8, 16)}, check=np.zeros(16, bool),

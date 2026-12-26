@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import cheek_motion as fold
+from gaussian_head_actor.raw import cheek_motion as fold
 
 
 def evidence():

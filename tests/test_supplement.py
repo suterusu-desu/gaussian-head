@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.raw import pipeline, supplement as s
-from gaussian_head.raw.supplement_fit import Evidence, fill_gaze, fit_bite, motion, orbit
-from gaussian_head.raw.supplement_prediction import key_indices, prior_intrinsic, stamp, verify
-from gaussian_head.raw.sweep_fit import project, withheld
+from gaussian_head_actor.raw import pipeline, supplement as s
+from gaussian_head_actor.raw.supplement_fit import Evidence, fill_gaze, fit_bite, motion, orbit
+from gaussian_head_actor.raw.supplement_prediction import key_indices, prior_intrinsic, stamp, verify
+from gaussian_head_actor.raw.sweep_fit import project, withheld
 
 
 def test_native_clearance_and_thin_strands():
@@ -110,7 +110,7 @@ def test_study_codes_start_from_the_measured_neutral(tmp_path):
     from collections import defaultdict
     from types import SimpleNamespace
 
-    from gaussian_head.raw.supplement_fit import evidence, refine
+    from gaussian_head_actor.raw.supplement_fit import evidence, refine
 
     small, W = fixture(np.zeros(1), np.zeros(1))
     ids = np.arange(729)
@@ -215,7 +215,7 @@ def test_resume_checks_source_subject_registration_and_rgb(tmp_path):
 
 def test_paired_margin_solve_preserves_slits_and_does_not_fit_held_lashes():
     from types import SimpleNamespace
-    from gaussian_head.raw.supplement_margin import Margins
+    from gaussian_head_actor.raw.supplement_margin import Margins
 
     # One upper and one lower arc per eye. The two controls can only move
     # an arc vertically. The trailing skin and brow anchors are stationary.
@@ -266,7 +266,7 @@ def test_paired_margin_solve_preserves_slits_and_does_not_fit_held_lashes():
 
 
 def test_closed_crease_and_narrow_slit_differ_even_without_iris_contrast():
-    from gaussian_head.raw.supplement_margin import closure_flags
+    from gaussian_head_actor.raw.supplement_margin import closure_flags
 
     quality = np.ones((2, 2, 4))
     quality[1, :, 2] = 0
@@ -276,7 +276,7 @@ def test_closed_crease_and_narrow_slit_differ_even_without_iris_contrast():
 
 
 def test_bounded_contact_reassigns_motion_when_one_control_saturates():
-    from gaussian_head.raw.supplement_margin import robust_step
+    from gaussian_head_actor.raw.supplement_margin import robust_step
 
     # An unconstrained step followed by clipping would lose half the travel.
     seed = np.array([6.99, 0.0])

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.volumetric.train.registration_calibration import (
+from gaussian_head_actor.volumetric.train.registration_calibration import (
     calibrated_seeds, centered_expressions, estimate_correction, merge_registration,
 )
 
@@ -30,7 +30,7 @@ def test_subject_driver_keeps_the_same_basis_through_lid_contact():
 
 
 def test_a_driver_from_before_the_resting_correction_is_refused(tmp_path):
-    from gaussian_head.volumetric.train.registration_calibration import (
+    from gaussian_head_actor.volumetric.train.registration_calibration import (
         calibrated_registration,
     )
 
@@ -45,7 +45,7 @@ def test_temporal_solve_leaves_a_resting_face_at_its_measured_neutral(tmp_path, 
     torch = pytest.importorskip("torch")
     from collections import defaultdict
 
-    from gaussian_head.volumetric.train import register
+    from gaussian_head_actor.volumetric.train import register
 
     rng = np.random.default_rng(3)
     rest = rng.uniform((-60, -60, -80), (60, 100, -40), (17821, 3)).astype("f")
@@ -129,7 +129,7 @@ def test_identity_offset_cancels_per_take_without_suppressing_mouth_motion():
 
 def test_sensor_support_excludes_padded_columns_for_held_only():
     torch = pytest.importorskip("torch")
-    from gaussian_head.volumetric.train.register import sensor_support
+    from gaussian_head_actor.volumetric.train.register import sensor_support
 
     seq = SimpleNamespace(portraits={1: None, 3: None}, kind=np.array([0, 1, 2, 3]))
     uv = torch.tensor([[60, 42], [94, 57], [600, 55], [670, 33], [360, 9.0]]).expand(4, -1, -1)

@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.measured_oral import lining, opposed, posterior, pressure
-from gaussian_head.raw.measured_oral.__main__ import parser
-from gaussian_head.volumetric.oral_field.opposed import LOWER, UPPER
+from gaussian_head_actor.raw.measured_oral import lining, opposed, posterior, pressure
+from gaussian_head_actor.raw.measured_oral.__main__ import parser
+from gaussian_head_actor.volumetric.oral_field.opposed import LOWER, UPPER
 
 
 def test_mode_is_explicit():

@@ -5,11 +5,11 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.closure import closed_margin, measurements
-from gaussian_head.raw.aperture import measured_width, target_width, _terms, _refine
-from gaussian_head.raw.parent_pose import closed_upper, motion_sources, moving_upper
-from gaussian_head.raw.registration import drivers
-from gaussian_head.volumetric.context import file_sha256
+from gaussian_head_actor.raw.closure import closed_margin, measurements
+from gaussian_head_actor.raw.aperture import measured_width, target_width, _terms, _refine
+from gaussian_head_actor.raw.parent_pose import closed_upper, motion_sources, moving_upper
+from gaussian_head_actor.raw.registration import drivers
+from gaussian_head_actor.volumetric.context import file_sha256
 
 
 def rig_and_views():

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from gaussian_head.bundle import (
+from gaussian_head_actor.bundle import (
     BUNDLE_SCHEMA,
     export_capture_bundle,
     is_bundle,

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.controls import (
+from gaussian_head_actor.controls import (
     CHANNELS,
     PAIRED_CONTROLS,
     PRESETS,
@@ -19,8 +19,8 @@ from gaussian_head.controls import (
     preset_channels,
     pulse,
 )
-from gaussian_head.dataset import make_synthetic_rig
-from gaussian_head.fit import (
+from gaussian_head_actor.dataset import make_synthetic_rig
+from gaussian_head_actor.fit import (
     build_glr729_landmark_weights,
     build_glr729_part_multipliers,
     cap_cam_to_gnm_w2c,
@@ -29,7 +29,7 @@ from gaussian_head.fit import (
     default_gnm_to_capture_transform,
     gnm_eye_rot_to_cap_gaze_deg,
 )
-from gaussian_head.optics import (
+from gaussian_head_actor.optics import (
     CornealLens,
     backproject_in_cornea,
     corneal_specular_lobe,
@@ -37,7 +37,7 @@ from gaussian_head.optics import (
     refract_ocular_gaussians,
     trace_corneal_bundle,
 )
-from gaussian_head.rig import (
+from gaussian_head_actor.rig import (
     GNMRig,
     PART_HAIR,
     PART_SKIN,
@@ -60,7 +60,7 @@ from gaussian_head.rig import (
     surface_polar_factors,
     triangle_frames,
 )
-from gaussian_head.verify import audit_arch_rigidity, make_pinhole_camera
+from gaussian_head_actor.verify import audit_arch_rigidity, make_pinhole_camera
 
 DEFAULT_GNM_V4_CACHE = Path.home() / ".cache" / "gnm" / "models" / "v4_0" / "gnm_head.npz"
 
@@ -321,7 +321,7 @@ def test_corneal_snell_refraction_fd_jacobians_and_corneal_lens() -> None:
 
     # CornealLens module runs cleanly with finite gradients on synthetic rig.
     rig = make_synthetic_rig(device="cpu")
-    from gaussian_head.model import VolumetricGaussianHead
+    from gaussian_head_actor.model import VolumetricGaussianHead
 
     head = VolumetricGaussianHead.seed_from_rig(rig, splats_per_tri=2, seed=5)
     lens = CornealLens(rig, head.eye_right_idx, head.eye_left_idx, head.x.detach())
@@ -475,8 +475,8 @@ def test_real_official_google_gnm_v4_rig_integration() -> None:
 
 def test_gnm_discovery_and_bundled_vertex_groups(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import json
-    from gaussian_head.dataset import load_rig_from_capture_or_gnm
-    from gaussian_head.manifest import discover_gnm_model, discover_gnm_vertex_groups_dir, doctor
+    from gaussian_head_actor.dataset import load_rig_from_capture_or_gnm
+    from gaussian_head_actor.manifest import discover_gnm_model, discover_gnm_vertex_groups_dir, doctor
 
     fake_model = tmp_path / "gnm_head.npz"
     fake_model.write_bytes(b"placeholder")

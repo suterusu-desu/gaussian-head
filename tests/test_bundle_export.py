@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from gaussian_capture import BUNDLE_SCHEMA, read_bundle, validate_bundle
-from gaussian_head.bundle_export import export_splat_bundle
-from gaussian_head.cli import build_parser, execute
+from gaussian_head_actor.bundle_export import export_splat_bundle
+from gaussian_head_actor.cli import build_parser, execute
 
 
 def _make_fake_run(run_dir, *, n_views: int = 8, size: int = 32, with_frames: bool = True):

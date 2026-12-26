@@ -6,8 +6,8 @@ from types import SimpleNamespace as Box
 import numpy as np
 import pytest
 
-from gaussian_head.raw.measured_oral import upper_rim as rim
-from gaussian_head.volumetric.base_rig import (
+from gaussian_head_actor.raw.measured_oral import upper_rim as rim
+from gaussian_head_actor.volumetric.base_rig import (
     STICKY_LOWER_LIP_GRID,
     STICKY_UPPER_LIP_GRID,
 )

@@ -7,17 +7,17 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.gaze_replay.__main__ import _draw
-from gaussian_head.raw.gaze_replay.camera import _join, gaps
-from gaussian_head.raw.gaze_replay.observe import (
+from gaussian_head_actor.raw.gaze_replay.__main__ import _draw
+from gaussian_head_actor.raw.gaze_replay.camera import _join, gaps
+from gaussian_head_actor.raw.gaze_replay.observe import (
     digest,
     load_observations,
     observe,
     write_archive,
 )
-from gaussian_head.raw.gaze_replay.packet import FORMAT, _commands, _decode
-from gaussian_head.raw.gaze_replay.solve import _phase, solve
-from gaussian_head.raw.tracking import samples
+from gaussian_head_actor.raw.gaze_replay.packet import FORMAT, _commands, _decode
+from gaussian_head_actor.raw.gaze_replay.solve import _phase, solve
+from gaussian_head_actor.raw.tracking import samples
 
 
 def packet():
@@ -167,8 +167,8 @@ def test_native_lens_and_clipping():
 def test_observe_reuses_all_previous_measurements(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from gaussian_head.raw import observations, prepare
-    from gaussian_head.raw.gaze_replay import observe as source
+    from gaussian_head_actor.raw import observations, prepare
+    from gaussian_head_actor.raw.gaze_replay import observe as source
 
     rgb = tmp_path / "gaze.test"
     rgb.write_bytes(b"test")

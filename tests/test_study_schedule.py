@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.supplement import check_margin, motion_hold, sample_indices
-from gaussian_head.volumetric.tissue_contact import SurfaceContact
-from gaussian_head.volumetric.train.supplemental import AdditionalViews, exposure_loss, labels
+from gaussian_head_actor.raw.supplement import check_margin, motion_hold, sample_indices
+from gaussian_head_actor.volumetric.tissue_contact import SurfaceContact
+from gaussian_head_actor.volumetric.train.supplemental import AdditionalViews, exposure_loss, labels
 
 
 def test_curl_exception_does_not_admit_cropped_heads():
@@ -86,7 +86,7 @@ def test_lining_contact_preserves_surface_and_gradient():
 def test_native_policy_is_bound_to_exact_manifest(tmp_path):
     import json
 
-    from gaussian_head.raw.supplement import clips, digest, supervision
+    from gaussian_head_actor.raw.supplement import clips, digest, supervision
 
     video = tmp_path / "input.mp4"
     video.write_bytes(b"synthetic")
@@ -110,7 +110,7 @@ def test_native_policy_is_bound_to_exact_manifest(tmp_path):
 
 def test_parent_backward_records_only_actual_exposures(monkeypatch):
     from types import SimpleNamespace
-    from gaussian_head.volumetric.train import supplemental as module
+    from gaussian_head_actor.volumetric.train import supplemental as module
 
     weights = torch.nn.Parameter(torch.ones(3))
 

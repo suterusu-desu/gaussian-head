@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from gaussian_head.raw.tracking_sfm import bundle
+from gaussian_head_actor.raw.tracking_sfm import bundle
 
 
 class Stub:

@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from gaussian_head.raw.upper import cranial_weights, witnesses
+from gaussian_head_actor.raw.upper import cranial_weights, witnesses
 
 
 def test_witnesses_ignore_excluded_frames_and_variable_hold_counts():

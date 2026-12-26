@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.wet_rim import lip_samples, margins, visible
+from gaussian_head_actor.raw.wet_rim import lip_samples, margins, visible
 
 
 def test_folded_corner_does_not_interleave_hidden_mucosa():
@@ -14,7 +14,7 @@ def test_folded_corner_does_not_interleave_hidden_mucosa():
 
 def test_inner_rim_contract_is_topological():
     pytest.importorskip("torch")
-    from gaussian_head.volumetric.base_rig import STICKY_LOWER_LIP_GRID, STICKY_UPPER_LIP_GRID
+    from gaussian_head_actor.volumetric.base_rig import STICKY_LOWER_LIP_GRID, STICKY_UPPER_LIP_GRID
 
     top = np.array(STICKY_UPPER_LIP_GRID).reshape(5, 19)[2, 1::2]
     bottom = np.array(STICKY_LOWER_LIP_GRID).reshape(5, 19)[2, ::-2]

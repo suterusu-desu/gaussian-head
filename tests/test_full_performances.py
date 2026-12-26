@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.performance import performance
-from gaussian_head.raw.pipeline import steps
-from gaussian_head.raw.prepare import check_full_head
-from gaussian_head.volumetric.train.data import SplitSpec
-from gaussian_head.volumetric.train import supplemental
+from gaussian_head_actor.raw.performance import performance
+from gaussian_head_actor.raw.pipeline import steps
+from gaussian_head_actor.raw.prepare import check_full_head
+from gaussian_head_actor.volumetric.train.data import SplitSpec
+from gaussian_head_actor.volumetric.train import supplemental
 
 
 def face():

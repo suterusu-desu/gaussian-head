@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.ocular_material import estimate, fit_irradiance, reliability
-from gaussian_head.volumetric.optics import ScleraNetwork
+from gaussian_head_actor.raw.ocular_material import estimate, fit_irradiance, reliability
+from gaussian_head_actor.volumetric.optics import ScleraNetwork
 
 
 def test_measured_pigment_never_borrows_across_eyes():
@@ -49,7 +49,7 @@ def test_diffuse_fit_export_and_rng():
 
 def test_beam_precision_corresponds_to_regression():
     pytest.importorskip("cv2")
-    from gaussian_head.raw.ocular_beam import regress
+    from gaussian_head_actor.raw.ocular_beam import regress
 
     X = np.random.default_rng(8).normal(size=(55, 12))
     coeff, factor = regress(X, np.zeros((55, 2)), np.ones(55), 3.75)
@@ -59,7 +59,7 @@ def test_beam_precision_corresponds_to_regression():
 
 def test_limbus_prior_excludes_regression_and_closed_frames():
     pytest.importorskip("cv2")
-    from gaussian_head.raw.ocular_samples import initial_ellipse
+    from gaussian_head_actor.raw.ocular_samples import initial_ellipse
 
     n = 18
     checked = np.arange(n) >= 9
@@ -82,7 +82,7 @@ def test_limbus_prior_excludes_regression_and_closed_frames():
 
 def test_shared_sampling_depth_from_parallax_with_eccentric_and_occluded_eyes():
     pytest.importorskip("cv2")
-    from gaussian_head.raw.ocular_samples import apparent_depth
+    from gaussian_head_actor.raw.ocular_samples import apparent_depth
 
     rng = np.random.default_rng(108)
     lines = []
@@ -101,7 +101,7 @@ def test_shared_sampling_depth_from_parallax_with_eccentric_and_occluded_eyes():
 
 def test_convergence_requires_both_sides_and_stays_inside_a_take():
     pytest.importorskip("cv2")
-    from gaussian_head.raw.ocular_samples import convergence
+    from gaussian_head_actor.raw.ocular_samples import convergence
 
     seq = SimpleNamespace(check=np.zeros(24, bool), ranges=[(0, 8), (8, 16), (16, 24)])
     chart = np.tile([0.0, 0.0, 5.0, 5.0, 1.0], (2, 1))
@@ -122,7 +122,7 @@ def test_convergence_requires_both_sides_and_stays_inside_a_take():
 
 def test_native_moments_compositing_adjoint(monkeypatch):
     pytest.importorskip("cv2")
-    from gaussian_head.raw import ocular
+    from gaussian_head_actor.raw import ocular
 
     # One eye sample contributes through a partially opaque occluder.
     x = torch.zeros((2, 3))

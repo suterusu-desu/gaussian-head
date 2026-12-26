@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.context import file_sha256
-from gaussian_head.volumetric.pose_guide import _validate, _write, export
+from gaussian_head_actor.volumetric.context import file_sha256
+from gaussian_head_actor.volumetric.pose_guide import _validate, _write, export
 
 REST = {"name": "neutral", "actor": {}}
 

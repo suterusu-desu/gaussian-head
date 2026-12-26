@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.raw.precision import anatomical_precision, build_landmark_weights
+from gaussian_head_actor.raw.precision import anatomical_precision, build_landmark_weights
 
 
 def groups():
@@ -23,7 +23,7 @@ def groups():
 
 
 def test_fitted_poses_require_the_matching_gmr_seeds_and_cameras(tmp_path):
-    from gaussian_head.raw.prediction import fit_inputs
+    from gaussian_head_actor.raw.prediction import fit_inputs
 
     tracks = tmp_path / "tracks"
     tracks.mkdir()
@@ -76,7 +76,7 @@ def test_empty_v4_masks_are_rejected():
 
 
 def test_landmarks_in_proxy_padding_carry_no_precision_but_real_portrait_rows_do():
-    from gaussian_head.raw.precision import sensor_sigmas
+    from gaussian_head_actor.raw.precision import sensor_sigmas
 
     xy = np.array([[89.9, 12], [90, 34], [629.9, 720], [629.9, 719.99], [630, 42]], "f")
     w = build_landmark_weights(xy, np.ones(5), np.ones(5), padded=True)
@@ -88,7 +88,7 @@ def test_landmarks_in_proxy_padding_carry_no_precision_but_real_portrait_rows_do
 
 def test_parent_reprojection_uses_the_same_76_margin_indices():
     torch = pytest.importorskip("torch")
-    from gaussian_head.volumetric.train.losses import build_glr_landmark_weights
+    from gaussian_head_actor.volumetric.train.losses import build_glr_landmark_weights
 
     masks = groups()
     masks["eyelid_shrinkwrap"] = np.zeros(729, bool)

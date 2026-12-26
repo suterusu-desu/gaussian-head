@@ -5,13 +5,13 @@ from types import SimpleNamespace as Obj
 import numpy as np
 import torch
 
-from gaussian_head.raw.appearance_eyes import _mount_directional, _parameters
-from gaussian_head.volumetric.base_rig import (
+from gaussian_head_actor.raw.appearance_eyes import _mount_directional, _parameters
+from gaussian_head_actor.volumetric.base_rig import (
     CORNEAL_APEX_INDEX,
     LIMBUS_POINT_INDEX,
     SCLERA_SIDE_INDICES,
 )
-from gaussian_head.volumetric.optics import (
+from gaussian_head_actor.volumetric.optics import (
     Reflection,
     ScleraNetwork,
     attach_lens,

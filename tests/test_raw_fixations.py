@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.raw.fixations import fixations
-from gaussian_head.raw.upper import measured_follow
+from gaussian_head_actor.raw.fixations import fixations
+from gaussian_head_actor.raw.upper import measured_follow
 
 
 def sequence():

@@ -20,7 +20,7 @@ The [render environment](WALKTHROUGH.md#2-set-up-the-two-python-environments) ne
 $work = "D:\head-work"
 $run = "$work\run-01"
 $py = "$work\render\Scripts\python.exe"
-$gh = "$work\render\Scripts\gaussian-head.exe"
+$gh = "$work\render\Scripts\gaussian-head-actor.exe"
 $actor = "$run\motion\actor.json"
 $capture = "$run\capture.json"
 $recording = "$work\recordings\up-diagonal.mp4"

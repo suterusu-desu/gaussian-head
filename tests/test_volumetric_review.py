@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.cli import main
-from gaussian_head.volumetric.bundle import bundle
-from gaussian_head.volumetric.cheek import CheekContact
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.relief import Relief
-from gaussian_head.volumetric.replay import camera_rows, measure_frame, replay
-from gaussian_head.volumetric.sclera import Opal
+from gaussian_head_actor.cli import main
+from gaussian_head_actor.volumetric.bundle import bundle
+from gaussian_head_actor.volumetric.cheek import CheekContact
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.relief import Relief
+from gaussian_head_actor.volumetric.replay import camera_rows, measure_frame, replay
+from gaussian_head_actor.volumetric.sclera import Opal
 
 
 def test_private_bundle_round_trip(tmp_path, monkeypatch):
@@ -68,9 +68,9 @@ def test_private_bundle_round_trip(tmp_path, monkeypatch):
 
 
 def test_studio_specializations_and_packaged_camera_identity(tmp_path, monkeypatch):
-    from gaussian_head.volumetric.context import file_sha256
-    from gaussian_head.volumetric.studio import actor_record
-    from gaussian_head.volumetric.witness import match_build
+    from gaussian_head_actor.volumetric.context import file_sha256
+    from gaussian_head_actor.volumetric.studio import actor_record
+    from gaussian_head_actor.volumetric.witness import match_build
 
     source = tmp_path / "capture"
     source.mkdir()
@@ -143,7 +143,7 @@ def test_signed_rgb_motion_and_reference():
 
 
 def test_frame_ranges_and_regression_failure(tmp_path, monkeypatch):
-    import gaussian_head.volumetric.replay as module
+    import gaussian_head_actor.volumetric.replay as module
 
     frames = np.zeros((6, 720, 720, 3), dtype="u1")
     frames[2:] = 32

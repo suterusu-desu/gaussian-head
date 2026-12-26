@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from gaussian_head.volumetric.studio_tracks import Captures, difference, independent
+from gaussian_head_actor.volumetric.studio_tracks import Captures, difference, independent
 
 
 def manifest(tmp_path):
@@ -115,7 +115,7 @@ def test_independent_studies_preserve_fixed_and_moving_controls():
 
 
 def test_extended_score_exercises_held_jaw_and_release_without_changing_existing_scores():
-    from gaussian_head.volumetric.joint_effort import activation
+    from gaussian_head_actor.volumetric.joint_effort import activation
 
     tracks = independent(effort=True)
     for original, same in zip(independent(), tracks[:-1], strict=True):
@@ -138,7 +138,7 @@ def test_difference_is_absolute_and_saturates_in_both_directions():
 
 def test_whole_head_lens_is_constant_across_all_cameras():
     import torch
-    from gaussian_head.volumetric.raster import inspection_zoom, make_stage_cam
+    from gaussian_head_actor.volumetric.raster import inspection_zoom, make_stage_cam
 
     # Include a distant, low-opacity wisp at the outer radius.
     x = torch.tensor([[-48., -126., -91.], [42., 214., 36.], [176., -41., -132.]])
@@ -158,8 +158,8 @@ def test_whole_head_lens_is_constant_across_all_cameras():
 def test_studio_offscreen_with_synthetic_cpu_frames(tmp_path, monkeypatch):
     """Exercise the event loop and reference switch, without any GPU or actor."""
     pytest.importorskip("PySide6")
-    from gaussian_head.volumetric import studio, studio_model
-    from gaussian_head.volumetric.raster import make_stage_cam
+    from gaussian_head_actor.volumetric import studio, studio_model
+    from gaussian_head_actor.volumetric.raster import make_stage_cam
 
     observed = []
 
@@ -211,8 +211,8 @@ def test_studio_offscreen_with_synthetic_cpu_frames(tmp_path, monkeypatch):
 
 
 def test_cli_propagates_studio_exit_status(monkeypatch, capsys):
-    from gaussian_head import cli
-    from gaussian_head.volumetric import studio
+    from gaussian_head_actor import cli
+    from gaussian_head_actor.volumetric import studio
 
     def fake(config, **options):
         assert config.name == "runtime.json"

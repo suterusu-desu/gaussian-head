@@ -4,11 +4,11 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import field, field_cloud, field_train
-from gaussian_head.raw.field_train import view_loss
-from gaussian_head.volumetric.train import freespace
-from gaussian_head.volumetric.train.backing import local_plate, soft_matte
-from gaussian_head.volumetric.train.losses import (
+from gaussian_head_actor.raw import field, field_cloud, field_train
+from gaussian_head_actor.raw.field_train import view_loss
+from gaussian_head_actor.volumetric.train import freespace
+from gaussian_head_actor.volumetric.train.backing import local_plate, soft_matte
+from gaussian_head_actor.volumetric.train.losses import (
     FeatureLoss,
     Refinement,
     ViewGate,
@@ -17,7 +17,7 @@ from gaussian_head.volumetric.train.losses import (
     over_backdrop,
     random_backdrop,
 )
-from gaussian_head.volumetric.train.normal_axis import (
+from gaussian_head_actor.volumetric.train.normal_axis import (
     axis_loss,
     camera_visibility,
     neighbor_graph,

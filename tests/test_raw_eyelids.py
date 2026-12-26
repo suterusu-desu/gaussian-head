@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.raw.eyelids import blink_pose, release, resample, training_rows
-from gaussian_head.volumetric.controls import (
+from gaussian_head_actor.raw.eyelids import blink_pose, release, resample, training_rows
+from gaussian_head_actor.volumetric.controls import (
     _CONTACT_AXIS,
     _CONTACT_GRID,
     VolumetricController,
@@ -57,7 +57,7 @@ def _actions():
 
 def test_calibration_scopes_serial_reductions_even_on_failure(monkeypatch):
     import torch
-    from gaussian_head.raw import eyelids
+    from gaussian_head_actor.raw import eyelids
 
     threads = torch.get_num_threads()
 

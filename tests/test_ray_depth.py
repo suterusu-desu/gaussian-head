@@ -4,7 +4,7 @@
 import pytest
 import torch
 
-from gaussian_head.volumetric.ray_depth import features, resolve
+from gaussian_head_actor.volumetric.ray_depth import features, resolve
 
 
 def camera():

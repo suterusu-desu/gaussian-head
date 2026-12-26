@@ -7,11 +7,11 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.mandible.__main__ import radiance
-from gaussian_head.raw.mandible.observations import boundary, plan, training
-from gaussian_head.raw.mandible.surface import crossing, fit_motion, match, solve
-from gaussian_head.volumetric.context import file_sha256
-from gaussian_head.volumetric.mandible import (
+from gaussian_head_actor.raw.mandible.__main__ import radiance
+from gaussian_head_actor.raw.mandible.observations import boundary, plan, training
+from gaussian_head_actor.raw.mandible.surface import crossing, fit_motion, match, solve
+from gaussian_head_actor.volumetric.context import file_sha256
+from gaussian_head_actor.volumetric.mandible import (
     Mandible,
     basis,
     differential,

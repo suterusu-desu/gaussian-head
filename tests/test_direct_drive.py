@@ -3,10 +3,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.volumetric.context import AssetContext, file_sha256
-from gaussian_head.volumetric.direct import DirectDrive, _statistics, _study
-from gaussian_head.volumetric.stage import VolumetricStage
-from gaussian_head.volumetric.train.appearance_views import _mask
+from gaussian_head_actor.volumetric.context import AssetContext, file_sha256
+from gaussian_head_actor.volumetric.direct import DirectDrive, _statistics, _study
+from gaussian_head_actor.volumetric.stage import VolumetricStage
+from gaussian_head_actor.volumetric.train.appearance_views import _mask
 
 
 def example(subject="", mesh=""):

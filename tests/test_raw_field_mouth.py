@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.raw.field_mouth import lip_color, mouth_color, mouth_samples
+from gaussian_head_actor.raw.field_mouth import lip_color, mouth_color, mouth_samples
 
 
 def _rig():

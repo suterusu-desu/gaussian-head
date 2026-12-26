@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.parent_pose import predicted_poses
+from gaussian_head_actor.raw.parent_pose import predicted_poses
 
 
 def write_pose(path, n, label):
@@ -44,7 +44,7 @@ def test_all_predictions_follow_the_actual_samples_and_fail_closed(tmp_path):
 
 def test_parent_keeps_free_axes_and_propagates_bound_normal_scale_gradients():
     torch = pytest.importorskip("torch")
-    from gaussian_head.raw.volume_parent import thickness
+    from gaussian_head_actor.raw.volume_parent import thickness
 
     base = torch.tensor([[1.0, 0.2, 0.0001], [0.3, 0.6, 0.0001], [0.1, 0.025, 0.0001]],
                         requires_grad=True)
@@ -59,7 +59,7 @@ def test_parent_keeps_free_axes_and_propagates_bound_normal_scale_gradients():
 
 def test_single_surface_zero_width_and_visible_layer_dispersion():
     torch = pytest.importorskip("torch")
-    from gaussian_head.raw.volume_parent import moments, distributions
+    from gaussian_head_actor.raw.volume_parent import moments, distributions
 
     W = torch.eye(4)
     W[2, 3] = 1900
@@ -82,7 +82,7 @@ def test_single_surface_zero_width_and_visible_layer_dispersion():
 
 def test_depth_normals_respect_a_tilt_and_ignore_an_occlusion():
     torch = pytest.importorskip("torch")
-    from gaussian_head.raw.volume_parent import depth_normals
+    from gaussian_head_actor.raw.volume_parent import depth_normals
 
     u = torch.arange(9) - 4.0
     K = torch.tensor([[2000.0, 0, 4.5], [0, 2000, 4.5], [0, 0, 1]])

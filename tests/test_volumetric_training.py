@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.train import RegisteredCapture, SplitSpec, training_windows
-from gaussian_head.volumetric.train.canonical_stage import (
+from gaussian_head_actor.volumetric.train import RegisteredCapture, SplitSpec, training_windows
+from gaussian_head_actor.volumetric.train.canonical_stage import (
     grow_motion_aware_density, subdivide_neutral, transfer_response_weights,
 )
-from gaussian_head.volumetric.train.data import read_motion
-from gaussian_head.volumetric.train.finetune import _flow_loss, _write_candidate
+from gaussian_head_actor.volumetric.train.data import read_motion
+from gaussian_head_actor.volumetric.train.finetune import _flow_loss, _write_candidate
 
 
 def _capture(tmp_path):
@@ -46,8 +46,8 @@ def _capture(tmp_path):
 
 
 def test_raw_manifests_play_back_all_performances_and_orbit(tmp_path):
-    from gaussian_head.raw.registration import review_ranges
-    from gaussian_head.volumetric.studio_tracks import Captures
+    from gaussian_head_actor.raw.registration import review_ranges
+    from gaussian_head_actor.volumetric.studio_tracks import Captures
 
     path = _capture(tmp_path)
     source = RegisteredCapture.from_json(path)

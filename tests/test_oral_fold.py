@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.measured_oral.fold import verify, verify_triangles
-from gaussian_head.raw.measured_oral.fold_fit import direction, neighbors
-from gaussian_head.volumetric.oral_field import fold, runtime
-from gaussian_head.volumetric.oral_field.sources import digest
+from gaussian_head_actor.raw.measured_oral.fold import verify, verify_triangles
+from gaussian_head_actor.raw.measured_oral.fold_fit import direction, neighbors
+from gaussian_head_actor.volumetric.oral_field import fold, runtime
+from gaussian_head_actor.volumetric.oral_field.sources import digest
 
 
 def mouth(scale=1.0):

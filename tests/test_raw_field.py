@@ -7,16 +7,16 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import field_train
-from gaussian_head.raw.field_attach import _inside, _lid_radiance, _photo, _sample
-from gaussian_head.raw.field_cloud import _grow, read_scene, write_npz
-from gaussian_head.raw.field_delta import BlockDiagonalDeltas
-from gaussian_head.raw.field_densify import BindingDensifier
-from gaussian_head.raw.field_model import SurfHeadAvatar, deform_2d_surfels_exact
-from gaussian_head.raw.field_train import DatasetBank, _save, load_stage1_into_model
-from gaussian_head.volumetric import base_rig
-from gaussian_head.volumetric.train.canonical_stage import seed_canonical
-from gaussian_head.volumetric.train.data import SplitSpec
+from gaussian_head_actor.raw import field_train
+from gaussian_head_actor.raw.field_attach import _inside, _lid_radiance, _photo, _sample
+from gaussian_head_actor.raw.field_cloud import _grow, read_scene, write_npz
+from gaussian_head_actor.raw.field_delta import BlockDiagonalDeltas
+from gaussian_head_actor.raw.field_densify import BindingDensifier
+from gaussian_head_actor.raw.field_model import SurfHeadAvatar, deform_2d_surfels_exact
+from gaussian_head_actor.raw.field_train import DatasetBank, _save, load_stage1_into_model
+from gaussian_head_actor.volumetric import base_rig
+from gaussian_head_actor.volumetric.train.canonical_stage import seed_canonical
+from gaussian_head_actor.volumetric.train.data import SplitSpec
 
 
 def test_occluded_lids_cannot_inherit_sclera_or_cross_sides():
@@ -167,7 +167,7 @@ def test_train_split_excludes_validation_frames_and_adjacent_pose_gradients(
 
 
 def test_landmark_loss_vanishes_on_the_measured_neutral_not_on_the_detector_bias():
-    from gaussian_head.volumetric.train.losses import glr729_reprojection_loss
+    from gaussian_head_actor.volumetric.train.losses import glr729_reprojection_loss
 
     bank = object.__new__(DatasetBank)
     bank.has_glr, bank.take_ends = True, np.array(SplitSpec().segments)[:, 1]
@@ -290,7 +290,7 @@ def test_parent_densification_checkpoint_roundtrip_keeps_free_hair(tmp_path, vol
 
 
 def test_neck_volume_preserves_transmittance_at_the_junction():
-    from gaussian_head.volumetric.train.freespace import _cervical_share, _share_opacity
+    from gaussian_head_actor.volumetric.train.freespace import _cervical_share, _share_opacity
 
     weights = np.array([0, 0.42, 0.56, 0.70, 1], "f")
     triangles = np.array([[0, 1, 2], [2, 3, 4]])

@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import torso
-from gaussian_head.volumetric.skin_neck import _collar_rotation, bind_body
-from gaussian_head.volumetric.train.data import SplitSpec
+from gaussian_head_actor.raw import torso
+from gaussian_head_actor.volumetric.skin_neck import _collar_rotation, bind_body
+from gaussian_head_actor.volumetric.train.data import SplitSpec
 
 
 def test_motion_and_all_jacobians_match_runtime():

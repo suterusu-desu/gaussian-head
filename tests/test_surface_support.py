@@ -1,6 +1,6 @@
 import torch
 
-from gaussian_head.volumetric.surface_support import coverage, inside_surface, rigid_slivers
+from gaussian_head_actor.volumetric.surface_support import coverage, inside_surface, rigid_slivers
 
 
 def test_taper_retains_anterior_folds_and_protects_neck():
@@ -40,7 +40,7 @@ def test_crown_shell_rejects_missing_contact_or_incomplete_arch():
     import numpy as np
     import pytest
 
-    from gaussian_head.volumetric.crown_shell import CrownShell, shell
+    from gaussian_head_actor.volumetric.crown_shell import CrownShell, shell
 
     with pytest.raises(ValueError, match="contact"):
         CrownShell(SimpleNamespace())
@@ -54,7 +54,7 @@ def test_crown_shell_rejects_missing_contact_or_incomplete_arch():
 def test_forehead_child_does_not_inherit_mobile_parent():
     from types import SimpleNamespace
 
-    from gaussian_head.volumetric.shared_skin import SharedSkin
+    from gaussian_head_actor.volumetric.shared_skin import SharedSkin
 
     skin = SimpleNamespace(mask=torch.tensor([True, True]), mobility=torch.tensor([[0.], [1.]]),
                            skin=torch.arange(2), shade=lambda *_: torch.zeros(2, 3))
@@ -71,7 +71,7 @@ def test_lateral_lining_above_gum_line_is_buried_but_center_stays_free():
 
     import numpy as np
 
-    from gaussian_head.volumetric.surface_support import RootContact
+    from gaussian_head_actor.volumetric.surface_support import RootContact
 
     x = torch.tensor([[26., 70., -85.], [4., 70., -85.], [25., 70., -85.],
                       [6., 80., -85.], [25., 80., -85.]])
@@ -87,7 +87,7 @@ def test_lateral_lining_above_gum_line_is_buried_but_center_stays_free():
 def test_retracted_lip_cannot_eject_lining_out_of_the_face():
     from types import SimpleNamespace
 
-    from gaussian_head.volumetric.surface_support import RootContact
+    from gaussian_head_actor.volumetric.surface_support import RootContact
 
     surface = torch.tensor([[35., 70., -71.]]).repeat(4, 1)
     pos = surface[:1].clone()

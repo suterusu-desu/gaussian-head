@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.pressure import _COMMANDS, _LIFT, _interval, pressure_controls
-from gaussian_head.volumetric.hooks import bind_pressure, part_fingerprint
-from gaussian_head.volumetric.train.data import SplitSpec
+from gaussian_head_actor.raw.pressure import _COMMANDS, _LIFT, _interval, pressure_controls
+from gaussian_head_actor.volumetric.hooks import bind_pressure, part_fingerprint
+from gaussian_head_actor.volumetric.train.data import SplitSpec
 
 
 class _Mapper(torch.nn.Module):

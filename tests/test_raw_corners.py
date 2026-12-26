@@ -8,11 +8,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from gaussian_head.raw import corners
-from gaussian_head.raw.corners import observations
-from gaussian_head.volumetric.context import AssetContext, file_sha256
-from gaussian_head.volumetric.controls import VolumetricController
-from gaussian_head.volumetric.corner_motion import (
+from gaussian_head_actor.raw import corners
+from gaussian_head_actor.raw.corners import observations
+from gaussian_head_actor.volumetric.context import AssetContext, file_sha256
+from gaussian_head_actor.volumetric.controls import VolumetricController
+from gaussian_head_actor.volumetric.corner_motion import (
     actor_hashes,
     add_companion,
     configure,
@@ -218,7 +218,7 @@ def test_mount_and_live_controls(tmp_path):
 
 
 def test_study_provenance_and_write_once(tmp_path, monkeypatch):
-    from gaussian_head.volumetric import loader
+    from gaussian_head_actor.volumetric import loader
 
     folder = tmp_path / "sweeps" / "corners"
     folder.mkdir(parents=True)

@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import numpy as np
 import torch
 
-from gaussian_head.volumetric.maxilla.evidence import train_only
-from gaussian_head.volumetric.maxilla.rays import project
-from gaussian_head.volumetric.maxilla.runtime import aperture, check
-from gaussian_head.volumetric.maxilla.scan import partition
+from gaussian_head_actor.volumetric.maxilla.evidence import train_only
+from gaussian_head_actor.volumetric.maxilla.rays import project
+from gaussian_head_actor.volumetric.maxilla.runtime import aperture, check
+from gaussian_head_actor.volumetric.maxilla.scan import partition
 
 
 class RigidTests(unittest.TestCase):
@@ -90,8 +90,8 @@ class RigidTests(unittest.TestCase):
 
 
 def test_bound_payload_has_no_local_receipt_dependency(tmp_path):
-    from gaussian_head.volumetric.maxilla.runtime import read
-    from gaussian_head.volumetric.maxilla.common import content_id
+    from gaussian_head_actor.volumetric.maxilla.runtime import read
+    from gaussian_head_actor.volumetric.maxilla.common import content_id
     import pytest
 
     path = tmp_path / "relocated.npz"
@@ -112,7 +112,7 @@ def test_bound_payload_has_no_local_receipt_dependency(tmp_path):
 
 def test_arch_pair_calibrates_only_after_joint_effort(tmp_path):
     import pytest
-    from gaussian_head.raw.specialize import plan
+    from gaussian_head_actor.raw.specialize import plan
 
     for missing in ("joy", "arch", "arch_side"):
         with pytest.raises(ValueError, match="maxilla"):

@@ -6,9 +6,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.eye_motion import white_visibility_loss
-from gaussian_head.raw.ocular import aperture
-from gaussian_head.raw.visible_aperture import visibility_gains
+from gaussian_head_actor.raw.eye_motion import white_visibility_loss
+from gaussian_head_actor.raw.ocular import aperture
+from gaussian_head_actor.raw.visible_aperture import visibility_gains
 
 
 def exposure():

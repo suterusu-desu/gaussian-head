@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from gaussian_head.volumetric.train.canonical_stage import grow_motion_aware_density
-from gaussian_head.volumetric.train.directional import axis_energy, choose_axes, edge_tensor
+from gaussian_head_actor.volumetric.train.canonical_stage import grow_motion_aware_density
+from gaussian_head_actor.volumetric.train.directional import axis_energy, choose_axes, edge_tensor
 
 
 def test_axis_energy_perspective_and_foreshortening():

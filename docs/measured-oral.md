@@ -18,7 +18,7 @@ $run = "$work\run-01"
 $actor = "$run\final\actor.json"
 $out = "$run\measured-oral"
 $py = "$work\render\Scripts\python.exe"
-$gh = "$work\render\Scripts\gaussian-head.exe"
+$gh = "$work\render\Scripts\gaussian-head-actor.exe"
 & $py -m gaussian_head.raw.measured_oral `
     --actor $actor --capture "$run\capture.json" `
     --footage "$run\raw.json" --dense "$run\dense" --out $out

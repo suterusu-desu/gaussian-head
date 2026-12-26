@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.field_contact import seam_height, separate
-from gaussian_head.raw.geometry import project
+from gaussian_head_actor.raw.field_contact import seam_height, separate
+from gaussian_head_actor.raw.geometry import project
 
 
 def test_contact_only_moves_the_crossing_and_near_seam_vertices():

@@ -8,11 +8,11 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import signed_motion
-from gaussian_head.raw.actuation_motion import _protect_lips, regularize_jaw
-from gaussian_head.raw.lower import _controller
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.controls import VolumetricController
+from gaussian_head_actor.raw import signed_motion
+from gaussian_head_actor.raw.actuation_motion import _protect_lips, regularize_jaw
+from gaussian_head_actor.raw.lower import _controller
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.controls import VolumetricController
 
 
 def _rig():
@@ -298,8 +298,8 @@ def test_calibration_requires_same_training_partition(tmp_path, monkeypatch, bad
 
 
 def test_cheek_uses_the_same_split_and_one_model_after_grin(tmp_path, monkeypatch):
-    from gaussian_head.raw import cheek_motion
-    from gaussian_head.volumetric import loader
+    from gaussian_head_actor.raw import cheek_motion
+    from gaussian_head_actor.volumetric import loader
 
     actor, capture, cap, evidence = _registered(tmp_path, monkeypatch)
     bank = AssetContext.from_json(actor).actions

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw import lens
+from gaussian_head_actor.raw import lens
 
 SIZE = 240
 K = np.array([[1100.0, 0, 120], [0, 1100, 120], [0, 0, 1]])

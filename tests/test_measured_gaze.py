@@ -6,20 +6,20 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.ocular.gaze import archive, coverage, fit, recording
-from gaussian_head.volumetric.ocular.gaze.__main__ import write_actor
-from gaussian_head.volumetric.ocular.gaze.anatomy import fit_profiles
-from gaussian_head.volumetric.ocular.gaze.chief import ChiefRay
-from gaussian_head.volumetric.ocular.gaze.emitter import Coverage, SourceAngle
-from gaussian_head.volumetric.ocular.gaze.geometry import curve_offsets, opened, spatial
-from gaussian_head.volumetric.ocular.gaze.material import condition
-from gaussian_head.volumetric.ocular.gaze.runtime import (
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.ocular.gaze import archive, coverage, fit, recording
+from gaussian_head_actor.volumetric.ocular.gaze.__main__ import write_actor
+from gaussian_head_actor.volumetric.ocular.gaze.anatomy import fit_profiles
+from gaussian_head_actor.volumetric.ocular.gaze.chief import ChiefRay
+from gaussian_head_actor.volumetric.ocular.gaze.emitter import Coverage, SourceAngle
+from gaussian_head_actor.volumetric.ocular.gaze.geometry import curve_offsets, opened, spatial
+from gaussian_head_actor.volumetric.ocular.gaze.material import condition
+from gaussian_head_actor.volumetric.ocular.gaze.runtime import (
     joint_confidence,
     require_integrated,
 )
-from gaussian_head.volumetric.ocular.gaze.support import truncated
-from gaussian_head.volumetric.optics import chamber_basis, chamber_chart
+from gaussian_head_actor.volumetric.ocular.gaze.support import truncated
+from gaussian_head_actor.volumetric.optics import chamber_basis, chamber_chart
 
 
 def payload():

@@ -5,9 +5,9 @@ import json
 import numpy as np
 import pytest
 
-from gaussian_head import fit
-from gaussian_head.cli import build_parser
-from gaussian_head.dataset import CAPTURE_FORMAT, KIND_DYNAMIC
+from gaussian_head_actor import fit
+from gaussian_head_actor.cli import build_parser
+from gaussian_head_actor.dataset import CAPTURE_FORMAT, KIND_DYNAMIC
 
 
 @pytest.fixture

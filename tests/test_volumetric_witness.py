@@ -2,14 +2,14 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.volumetric.sourceclock import full_intrinsics, interpolate
-from gaussian_head.volumetric.witness import border, display, match_build
+from gaussian_head_actor.volumetric.sourceclock import full_intrinsics, interpolate
+from gaussian_head_actor.volumetric.witness import border, display, match_build
 
 
 def test_video_hashes_do_not_prove_the_camera_and_rig_match(tmp_path):
     from types import SimpleNamespace
 
-    from gaussian_head.volumetric.context import AssetContext
+    from gaussian_head_actor.volumetric.context import AssetContext
 
     first, second = tmp_path / "first", tmp_path / "second"
     for folder in (first, second):

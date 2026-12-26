@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from gaussian_head.raw.geometry import project
-from gaussian_head.raw.tracking import (
+from gaussian_head_actor.raw.geometry import project
+from gaussian_head_actor.raw.tracking import (
     SEGMENTS,
     WINDOWS,
     Landmarks,
@@ -15,8 +15,8 @@ from gaussian_head.raw.tracking import (
     samples,
     segments,
 )
-from gaussian_head.raw.tracking_held import poses
-from gaussian_head.raw.tracking_solve import Subject, batch, solve_anchor
+from gaussian_head_actor.raw.tracking_held import poses
+from gaussian_head_actor.raw.tracking_solve import Subject, batch, solve_anchor
 
 
 def test_capture_protocol(tmp_path):

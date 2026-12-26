@@ -8,10 +8,10 @@ import torch
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.raw import field_model
-from gaussian_head.raw.volume_parent import thickness
-from gaussian_head.volumetric import base_rig
-from gaussian_head.volumetric import splat_export as export
+from gaussian_head_actor.raw import field_model
+from gaussian_head_actor.raw.volume_parent import thickness
+from gaussian_head_actor.volumetric import base_rig
+from gaussian_head_actor.volumetric import splat_export as export
 
 FLIP = export.FLIP
 
@@ -156,8 +156,8 @@ def test_material_must_be_complete():
 
 
 def test_material_file_must_belong_to_the_head(tmp_path):
-    from gaussian_head.volumetric.relight import material as intrinsic
-    from gaussian_head.volumetric.relight.light import Studio
+    from gaussian_head_actor.volumetric.relight import material as intrinsic
+    from gaussian_head_actor.volumetric.relight.light import Studio
 
     splats, carrier = export.from_model(head())
     kind = torch.arange(400) % 9

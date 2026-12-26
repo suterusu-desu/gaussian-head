@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from gaussian_head.raw.strand_radiance import _envelope, limit_radiance
+from gaussian_head_actor.raw.strand_radiance import _envelope, limit_radiance
 
 
 def synthetic():
@@ -118,8 +118,8 @@ def test_new_fit_uses_dense_parents_and_preserves_source(tmp_path):
     import json
 
     torch = pytest.importorskip("torch")
-    from gaussian_head.raw.strand_radiance import calibrate
-    from gaussian_head.volumetric.context import AssetContext, file_sha256
+    from gaussian_head_actor.raw.strand_radiance import calibrate
+    from gaussian_head_actor.volumetric.context import AssetContext, file_sha256
 
     base, fit = synthetic()
     base["parents"] = np.asarray([2, 0, 3, 1, 1, 0, 3])

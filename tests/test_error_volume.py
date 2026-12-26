@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.base_rig import quat_to_rotmat
-from gaussian_head.volumetric.train.error_volume import (
+from gaussian_head_actor.volumetric.base_rig import quat_to_rotmat
+from gaussian_head_actor.volumetric.train.error_volume import (
     EPANECHNIKOV,
     SUPPORT,
     ErrorGuide,
@@ -19,7 +19,7 @@ from gaussian_head.volumetric.train.error_volume import (
     spread_points,
     surface_weight,
 )
-from gaussian_head.volumetric.train.losses import fullres_dssim
+from gaussian_head_actor.volumetric.train.losses import fullres_dssim
 
 
 def _camera(yaw=0.0, size=48, distance=900.0, focal=1100.0):

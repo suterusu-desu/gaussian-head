@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import field_cloud
-from gaussian_head.raw.carve import (
+from gaussian_head_actor.raw import field_cloud
+from gaussian_head_actor.raw.carve import (
     BELOW_CUT,
     SUBJECT,
     below_cut,
@@ -15,9 +15,9 @@ from gaussian_head.raw.carve import (
     matte_coverage,
     seed,
 )
-from gaussian_head.raw.field_cloud import read_takes, reconstruct, write_npz
-from gaussian_head.volumetric import raster
-from gaussian_head.volumetric.train import freespace
+from gaussian_head_actor.raw.field_cloud import read_takes, reconstruct, write_npz
+from gaussian_head_actor.volumetric import raster
+from gaussian_head_actor.volumetric.train import freespace
 
 SIZE, FOCAL, FAR = 160, 640.0, 900.0
 HEAD, NECK = 60.0, 28.0

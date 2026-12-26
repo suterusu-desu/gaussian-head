@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import actuation, eyelids_fit, pipeline
-from gaussian_head.volumetric.eyelids import margin_trust
+from gaussian_head_actor.raw import actuation, eyelids_fit, pipeline
+from gaussian_head_actor.volumetric.eyelids import margin_trust
 
 
 def eyes():

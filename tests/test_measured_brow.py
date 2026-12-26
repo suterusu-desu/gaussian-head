@@ -9,14 +9,14 @@ import pytest
 import torch
 from scipy import sparse
 
-from gaussian_head.volumetric.ocular.brow import (
+from gaussian_head_actor.volumetric.ocular.brow import (
     archive,
     fit,
     require_base,
     runtime,
     track,
 )
-from gaussian_head.volumetric.ocular.brow.__main__ import write_actor
+from gaussian_head_actor.volumetric.ocular.brow.__main__ import write_actor
 
 
 def example():

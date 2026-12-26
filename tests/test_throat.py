@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.mandible.polar import (
+from gaussian_head_actor.raw.mandible.polar import (
     cast,
     grid,
     hull,
@@ -15,8 +15,8 @@ from gaussian_head.raw.mandible.polar import (
     observations,
     signed_distance,
 )
-from gaussian_head.raw.mandible.throat import composite, silhouette_loss, solve, tissue
-from gaussian_head.volumetric.throat import Throat, along_normal, features, transport
+from gaussian_head_actor.raw.mandible.throat import composite, silhouette_loss, solve, tissue
+from gaussian_head_actor.volumetric.throat import Throat, along_normal, features, transport
 
 
 def test_normal_scaling_preserves_conditional_tangents_and_stays_positive():

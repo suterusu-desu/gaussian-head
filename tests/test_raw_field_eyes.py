@@ -7,9 +7,9 @@ import pytest
 import torch
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.raw import field_eyes
-from gaussian_head.raw.geometry import project
-from gaussian_head.volumetric.base_rig import OfficialGNMRig
+from gaussian_head_actor.raw import field_eyes
+from gaussian_head_actor.raw.geometry import project
+from gaussian_head_actor.volumetric.base_rig import OfficialGNMRig
 
 
 def _rig():

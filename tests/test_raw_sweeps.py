@@ -2,12 +2,12 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.sweep_fit import admitted, angles, project, solve, withheld
-from gaussian_head.raw.sweeps import clearance
+from gaussian_head_actor.raw.sweep_fit import admitted, angles, project, solve, withheld
+from gaussian_head_actor.raw.sweeps import clearance
 
 
 def test_supplementary_tracking_must_finish_before_being_used(tmp_path):
-    from gaussian_head.raw.sweeps import check_predictions
+    from gaussian_head_actor.raw.sweeps import check_predictions
 
     joy = tmp_path / "joy"
     joy.mkdir()
@@ -26,8 +26,8 @@ def test_supplementary_tracking_must_finish_before_being_used(tmp_path):
 def test_laugh_key_selection_and_fitting_share_a_reserve(tmp_path):
     import json
 
-    from gaussian_head.raw.joy.observations import boundary
-    from gaussian_head.raw.sweeps import FRAMES, JOY_STOP, declare_joy_split
+    from gaussian_head_actor.raw.joy.observations import boundary
+    from gaussian_head_actor.raw.sweeps import FRAMES, JOY_STOP, declare_joy_split
 
     src = {"source": {"joy": "studio.mp4"}, "sha256": {"joy": "ab" * 32}}
     declare_joy_split(tmp_path, src)

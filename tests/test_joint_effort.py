@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.joy import observations
-from gaussian_head.raw.joy.exposure import expose
-from gaussian_head.raw.joy.observations import _prefix, bands, boundary
-from gaussian_head.volumetric.joint_effort import (
+from gaussian_head_actor.raw.joy import observations
+from gaussian_head_actor.raw.joy.exposure import expose
+from gaussian_head_actor.raw.joy.observations import _prefix, bands, boundary
+from gaussian_head_actor.volumetric.joint_effort import (
     Driver,
     Surface,
     configure,
@@ -21,7 +21,7 @@ from gaussian_head.volumetric.joint_effort import (
     peak,
     validate,
 )
-from gaussian_head.volumetric.stage import VolumetricStage
+from gaussian_head_actor.volumetric.stage import VolumetricStage
 
 
 class Controls:

@@ -12,7 +12,7 @@ Plan for a day: making the clips, about an hour of setup, then several hours of 
 | [4. Reconstruct](#4-reconstruct-the-actor) | One command, with checkpoints you can inspect and resume from |
 | [5. Open and check the head](#5-open-and-validate-the-head) | The viewer, test renders and a side-by-side film |
 
-You need `gaussian-capture` checked out **next to** `gaussian-head`, as in the [README](../README.md#quick-cpu-install-check). To see the software run before you make any clips, do that first.
+You need `gaussian-capture` checked out **next to** `gaussian-head-actor`, as in the [README](../README.md#quick-cpu-install-check). To see the software run before you make any clips, do that first.
 
 The commands use the `full_head` protocol, which keeps the whole head in frame in every clip. [Full-head reconstruction](FULL_HEAD.md) explains how to film for it and lists optional extras, such as a neutral guide mesh and additional expression clips. [Raw video](RAW_VIDEO.md) documents the original protocol and every build stage.
 
@@ -41,7 +41,7 @@ Before capturing another person, review the [capture protocol](RAW_VIDEO.md#inpu
 
 ## 2. Set up the two Python environments
 
-The commands below use **PowerShell on Windows** from the root of your `gaussian-head` checkout, [uv](https://docs.astral.sh/uv/), Git and an NVIDIA GPU. Use a fresh shell and a short, private working path outside the checkout. The example puts the clips, environments and results beside the repository. Run the setup blocks in order. If a command fails, fix it before continuing.
+The commands below use **PowerShell on Windows** from the root of your `gaussian-head-actor` checkout, [uv](https://docs.astral.sh/uv/), Git and an NVIDIA GPU. Use a fresh shell and a short, private working path outside the checkout. The example puts the clips, environments and results beside the repository. Run the setup blocks in order. If a command fails, fix it before continuing.
 
 The reference machine had a 16 GB RTX 5080. Budget several hours for fitting and tens of GiB of free space for the environments, model cache, intermediate fields and review arrays. On one mixed square and portrait capture, the first nine stages through `observations` took about 71 minutes. The 729-point GLR ViT-Large landmark pass with one refinement took 55 of those minutes. The subsequent GMR and tracking solve took a further 41 minutes. Both run on CPU. We haven't measured a minimum VRAM requirement.
 
@@ -49,7 +49,7 @@ The reference machine had a 16 GB RTX 5080. Budget several hours for fitting and
 $work = Join-Path (Split-Path -Parent (Get-Location).Path) "head-work"
 New-Item -ItemType Directory -Force -Path "$work\video" | Out-Null
 $py = "$work\render\Scripts\python.exe"
-$gh = "$work\render\Scripts\gaussian-head.exe"
+$gh = "$work\render\Scripts\gaussian-head-actor.exe"
 $pred = "$work\predict\Scripts\python.exe"
 $manifest = "$work\footage.json"
 $run = "$work\run-01"
@@ -197,7 +197,7 @@ For a second checkpoint after decoding, add `--through solve` to the `--start ca
 
 - **Camera registration fails.** Check the orbit for cuts, repeated views, changes in expression or missing overlap. The solver needs all 240 level views before adding the vertical sweep.
 - **LiteRT fails to load.** Check which Python ran the failed stage in `history.jsonl`. Confirm that it can import `ai_edge_litert.interpreter` without borrowing packages from the other environment.
-- **An interrupted stage left files behind.** Preserve partial output before retrying that stage with `--start STAGE`. To continue past a successful stage, start at the next one. Keep the original paths and input hashes. Use the names in the [stage list](RAW_VIDEO.md#build-and-inspect) for recovery. `gaussian-head volumetric-stages` prints ten broader research categories.
+- **An interrupted stage left files behind.** Preserve partial output before retrying that stage with `--start STAGE`. To continue past a successful stage, start at the next one. Keep the original paths and input hashes. Use the names in the [stage list](RAW_VIDEO.md#build-and-inspect) for recovery. `gaussian-head-actor volumetric-stages` prints ten broader research categories.
 
 ## 5. Open and validate the head
 

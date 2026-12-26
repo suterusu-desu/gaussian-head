@@ -11,26 +11,26 @@ from PIL import Image
 import pytest
 import torch
 
-from gaussian_head.cli import build_parser, execute
-from gaussian_head.dataset import load_capture, make_synthetic_rig
-from gaussian_head.losses import (
+from gaussian_head_actor.cli import build_parser, execute
+from gaussian_head_actor.dataset import load_capture, make_synthetic_rig
+from gaussian_head_actor.losses import (
     fullres_dssim,
     highfreq_radius_loss,
     luminance_highpass,
     perceptual_photo_loss,
     sobel_edge_loss,
 )
-from gaussian_head.manifest import doctor, init_project, inspect_project, load_manifest
-from gaussian_head.model import (
+from gaussian_head_actor.manifest import doctor, init_project, inspect_project, load_manifest
+from gaussian_head_actor.model import (
     ExpressionResponse,
     VolumetricGaussianHead,
     load_checkpoint,
     save_checkpoint,
 )
-from gaussian_head.rig import PART_HAIR, PART_SKIN
-from gaussian_head.studio import build_external_command
-from gaussian_head.train import shield_subspace
-from gaussian_head.verify import (
+from gaussian_head_actor.rig import PART_HAIR, PART_SKIN
+from gaussian_head_actor.studio import build_external_command
+from gaussian_head_actor.train import shield_subspace
+from gaussian_head_actor.verify import (
     amplified_diff_rgb,
     audit_anatomical_band_motion,
     make_pinhole_camera,

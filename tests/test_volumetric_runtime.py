@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head import cli
-from gaussian_head.volumetric import (
+from gaussian_head_actor import cli
+from gaussian_head_actor.volumetric import (
     AssetContext,
     VolumetricController,
     alma,
@@ -24,7 +24,7 @@ from gaussian_head.volumetric import (
     rotate,
     sustained,
 )
-from gaussian_head.volumetric.base_rig import (
+from gaussian_head_actor.volumetric.base_rig import (
     cage_weight,
     polar_decompose_3x3,
     quat_to_rotmat,
@@ -32,8 +32,8 @@ from gaussian_head.volumetric.base_rig import (
     rotmat_to_quat,
     so3_log,
 )
-from gaussian_head.volumetric.optics import bundle, in_material
-from gaussian_head.volumetric.train import (
+from gaussian_head_actor.volumetric.optics import bundle, in_material
+from gaussian_head_actor.volumetric.train import (
     PIPELINE_STAGES,
     SplitSpec,
     freespace_crit,
@@ -234,7 +234,7 @@ def test_training_helpers_and_material_cu() -> None:
     assert robust(torch.tensor(0.0)).abs().item() < 1e-6
 
     # CUDA translation unit bundled in package
-    cu = Path(__file__).resolve().parents[1] / "gaussian_head" / "volumetric" / "accel" / "material.cu"
+    cu = Path(__file__).resolve().parents[1] / "gaussian_head_actor" / "volumetric" / "accel" / "material.cu"
     src = cu.read_text(encoding="utf-8")
     for kernel in ("orient_field", "skin", "parent_delta", "face_properties"):
         assert f"KERNEL void {kernel}(" in src

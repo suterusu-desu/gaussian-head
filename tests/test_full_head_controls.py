@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import pressure
-from gaussian_head.raw.control_evidence import ControlEvidence, full_head_evidence
-from gaussian_head.volumetric.train import calibrate_controls
+from gaussian_head_actor.raw import pressure
+from gaussian_head_actor.raw.control_evidence import ControlEvidence, full_head_evidence
+from gaussian_head_actor.volumetric.train import calibrate_controls
 
 
 def performance():
@@ -98,7 +98,7 @@ def test_full_head_selects_training_poses_by_anatomy():
 
 
 def test_full_head_supplement_uses_only_valid_training_rows(tmp_path, monkeypatch):
-    from gaussian_head.raw import supplement
+    from gaussian_head_actor.raw import supplement
 
     cap = performance()
     directory = tmp_path / "capture"
@@ -185,7 +185,7 @@ def test_appearance_calibration_detects_full_head_without_legacy_timestamps(tmp_
 
 
 def test_full_head_playback_tracks_canthi_at_the_observed_scale(tmp_path):
-    from gaussian_head.raw.playback import _flow_window
+    from gaussian_head_actor.raw.playback import _flow_window
 
     seq = performance().sequence
     seq.paths = SimpleNamespace(features_npz=tmp_path / "features.npz")

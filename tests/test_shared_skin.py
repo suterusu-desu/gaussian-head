@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.shared_skin import mixture, representatives, surface_samples
-from gaussian_head.volumetric.train.shared_skin import fine_excess, pose_bank
+from gaussian_head_actor.volumetric.shared_skin import mixture, representatives, surface_samples
+from gaussian_head_actor.volumetric.train.shared_skin import fine_excess, pose_bank
 
 
 def test_rest_neighborhood_reproduces_constant_detail():

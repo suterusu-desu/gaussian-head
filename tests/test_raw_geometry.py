@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.raw.geometry import align_similarity, project, register_surface, triangulate
-from gaussian_head.raw.geometry_eyes import calibrate_spacing, spacing_shift
-from gaussian_head.raw.geometry_landmarks import MESH_TO_68, observed_anchors
-from gaussian_head.raw.subject import fit_subject
-from gaussian_head.raw.subject_fit import initialize
+from gaussian_head_actor.raw.geometry import align_similarity, project, register_surface, triangulate
+from gaussian_head_actor.raw.geometry_eyes import calibrate_spacing, spacing_shift
+from gaussian_head_actor.raw.geometry_landmarks import MESH_TO_68, observed_anchors
+from gaussian_head_actor.raw.subject import fit_subject
+from gaussian_head_actor.raw.subject_fit import initialize
 
 
 def cameras(n=15):

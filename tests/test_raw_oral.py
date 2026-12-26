@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.oral import _protocol, calibrate
-from gaussian_head.raw.oral_pigment import incisal_edges
-from gaussian_head.raw.oral_rays import Rays, project_rays, tone
-from gaussian_head.volumetric.context import file_sha256
-from gaussian_head.volumetric.loader import _extract_enamel_hashes
-from gaussian_head.volumetric.oral import SublingualFinish
+from gaussian_head_actor.raw.oral import _protocol, calibrate
+from gaussian_head_actor.raw.oral_pigment import incisal_edges
+from gaussian_head_actor.raw.oral_rays import Rays, project_rays, tone
+from gaussian_head_actor.volumetric.context import file_sha256
+from gaussian_head_actor.volumetric.loader import _extract_enamel_hashes
+from gaussian_head_actor.volumetric.oral import SublingualFinish
 
 
 def test_depth_order_and_occluder_transmission_jacobian():

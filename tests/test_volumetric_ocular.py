@@ -10,14 +10,14 @@ from types import SimpleNamespace as Bag
 import numpy as np
 import torch
 
-from gaussian_head.volumetric.ocular import apply_follow, configure
-from gaussian_head.volumetric.ocular.archive import read, save
-from gaussian_head.volumetric.ocular.basis import visibility
-from gaussian_head.volumetric.ocular.contact import Contact
-from gaussian_head.volumetric.ocular.fit import fit_ocular, training_rows
-from gaussian_head.volumetric.ocular.limbus import estimate
-from gaussian_head.volumetric.ocular.registration import Registered, unique_takes
-from gaussian_head.volumetric.ocular.support import (
+from gaussian_head_actor.volumetric.ocular import apply_follow, configure
+from gaussian_head_actor.volumetric.ocular.archive import read, save
+from gaussian_head_actor.volumetric.ocular.basis import visibility
+from gaussian_head_actor.volumetric.ocular.contact import Contact
+from gaussian_head_actor.volumetric.ocular.fit import fit_ocular, training_rows
+from gaussian_head_actor.volumetric.ocular.limbus import estimate
+from gaussian_head_actor.volumetric.ocular.registration import Registered, unique_takes
+from gaussian_head_actor.volumetric.ocular.support import (
     Ocular,
     Support,
     condition,
@@ -228,7 +228,7 @@ def angular(net):
 
 class TestAngularMaterial(unittest.TestCase):
     def test_old_and_new_archives_are_distinct_and_preserve_pigment(self):
-        from gaussian_head.volumetric.ocular.angular import guarded_change, view_basis
+        from gaussian_head_actor.volumetric.ocular.angular import guarded_change, view_basis
 
         net, _, _ = synthetic()
         archive = angular(net)
@@ -263,7 +263,7 @@ class TestAngularMaterial(unittest.TestCase):
 
     def test_source_solver_and_static_carrier_selection(self):
         from scipy import sparse
-        from gaussian_head.volumetric.ocular.angular_fit import _View, _solve
+        from gaussian_head_actor.volumetric.ocular.angular_fit import _View, _solve
 
         observed = np.repeat([[0.07, -0.03, 0.04]], 3, axis=0).astype("f")
         basis = np.zeros(12, "f")
@@ -281,7 +281,7 @@ class TestAngularMaterial(unittest.TestCase):
         self.assertFalse(np.any(values[1:]))
 
     def test_live_pose_storage_is_refreshed_for_each_field(self):
-        from gaussian_head.volumetric.ocular import CalibratedEyes
+        from gaussian_head_actor.volumetric.ocular import CalibratedEyes
 
         net, cap, field = synthetic()
         with tempfile.TemporaryDirectory() as tmp:
@@ -302,8 +302,8 @@ class TestAngularMaterial(unittest.TestCase):
 
     def test_same_splat_visibility_preserves_emitter_alpha_and_caller_labels(self):
         from unittest.mock import patch
-        from gaussian_head.volumetric.ocular import wet
-        from gaussian_head.volumetric.response import Response
+        from gaussian_head_actor.volumetric.ocular import wet
+        from gaussian_head_actor.volumetric.response import Response
 
         net, _, field = synthetic()
         xyz, cov, opacity, color = [q.clone() for q in field]
@@ -471,8 +471,8 @@ class TestAngularSolve(unittest.TestCase):
     def test_regression_adjoint_and_robust_cornea(self):
         from scipy import sparse
 
-        from gaussian_head.volumetric.ocular.basis import Regressor
-        from gaussian_head.volumetric.ocular.calibrate import (
+        from gaussian_head_actor.volumetric.ocular.basis import Regressor
+        from gaussian_head_actor.volumetric.ocular.calibrate import (
             chart_basis,
             chart_grid,
             smooth_chart,

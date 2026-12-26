@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import likeness, likeness_cast, likeness_fit, likeness_hair
-from gaussian_head.raw.likeness_transport import Transport
-from gaussian_head.volumetric.context import file_sha256
-from gaussian_head.volumetric.material import install_hair_sh
-from gaussian_head.volumetric.skin_neck import Cast, Recovery, install_auricle
-from gaussian_head.volumetric.train.data import SplitSpec
+from gaussian_head_actor.raw import likeness, likeness_cast, likeness_fit, likeness_hair
+from gaussian_head_actor.raw.likeness_transport import Transport
+from gaussian_head_actor.volumetric.context import file_sha256
+from gaussian_head_actor.volumetric.material import install_hair_sh
+from gaussian_head_actor.volumetric.skin_neck import Cast, Recovery, install_auricle
+from gaussian_head_actor.volumetric.train.data import SplitSpec
 
 
 def test_optical_weight_includes_nonselected_occluders_and_duplicate_rays():

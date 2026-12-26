@@ -13,14 +13,14 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric import AssetContext
-from gaussian_head.volumetric.oral_field import configure, install
-from gaussian_head.volumetric.oral_field.__main__ import parser, plan, run, studies
-from gaussian_head.volumetric.oral_field.optical import Optical, projection_args
-from gaussian_head.volumetric.oral_field.reference import measure_origin
-from gaussian_head.volumetric.oral_field.runtime import signature
-from gaussian_head.volumetric.oral_field.sources import digest, mapping, observation
-from gaussian_head.volumetric.oral_field.supplement import exposures
+from gaussian_head_actor.volumetric import AssetContext
+from gaussian_head_actor.volumetric.oral_field import configure, install
+from gaussian_head_actor.volumetric.oral_field.__main__ import parser, plan, run, studies
+from gaussian_head_actor.volumetric.oral_field.optical import Optical, projection_args
+from gaussian_head_actor.volumetric.oral_field.reference import measure_origin
+from gaussian_head_actor.volumetric.oral_field.runtime import signature
+from gaussian_head_actor.volumetric.oral_field.sources import digest, mapping, observation
+from gaussian_head_actor.volumetric.oral_field.supplement import exposures
 
 
 class Finish(torch.nn.Module):
@@ -220,7 +220,7 @@ def test_source_split_and_sensor_coordinates():
 
 def test_registered_portrait_uses_native_color():
     pytest.importorskip("cv2", reason="Native video inputs require the raw extra")
-    from gaussian_head.raw.framing import registration_frame
+    from gaussian_head_actor.raw.framing import registration_frame
 
     seq = Box()
     raw = np.full((960, 720, 3), 190, "u1")
@@ -392,7 +392,7 @@ def observations(enamel=True):
 
 def test_rigid_alignment():
     pytest.importorskip("cv2")
-    from gaussian_head.volumetric.oral_field import alignment
+    from gaussian_head_actor.volumetric.oral_field import alignment
 
     data = observations()
     before = data.row(0)["metric"].copy()
@@ -409,7 +409,7 @@ def test_rigid_alignment():
 
 def test_occluded_alignment():
     pytest.importorskip("cv2")
-    from gaussian_head.volumetric.oral_field import alignment
+    from gaussian_head_actor.volumetric.oral_field import alignment
 
     with pytest.raises(ValueError, match="No held pose"):
         alignment.recover(observations(False))
@@ -417,7 +417,7 @@ def test_occluded_alignment():
 
 def test_overlap_of_two_ambiguous_crowns():
     pytest.importorskip("cv2")
-    from gaussian_head.volumetric.oral_field import alignment
+    from gaussian_head_actor.volumetric.oral_field import alignment
 
     x = np.linspace(-15.0, 15.0, 121)
     mask = np.zeros((30, len(x)), "f")
@@ -431,7 +431,7 @@ def test_overlap_of_two_ambiguous_crowns():
 
 def test_reselect_uses_training_only():
     pytest.importorskip("cv2")
-    from gaussian_head.volumetric.oral_field.anatomy import resolve_arch
+    from gaussian_head_actor.volumetric.oral_field.anatomy import resolve_arch
 
     data = observations()
     layer = resolve_arch(data, np.arange(13), True, 0.295)
@@ -447,7 +447,7 @@ def test_reselect_uses_training_only():
 
 
 def test_registered_raw_sequence_binds_contents_and_order(tmp_path):
-    from gaussian_head.volumetric.oral_field.sources import load_sources
+    from gaussian_head_actor.volumetric.oral_field.sources import load_sources
 
     source = tmp_path / "raw.json"
     registry = tmp_path / "sources.json"
@@ -475,7 +475,7 @@ def test_registered_raw_sequence_binds_contents_and_order(tmp_path):
 
 def test_reserved_cache_entry_cannot_replace_training_ray(tmp_path, monkeypatch):
     pytest.importorskip("cv2")
-    from gaussian_head.volumetric.oral_field import photo
+    from gaussian_head_actor.volumetric.oral_field import photo
 
     monkeypatch.setattr(photo, "Optical", lambda folder: None)
     work = tmp_path / "work"

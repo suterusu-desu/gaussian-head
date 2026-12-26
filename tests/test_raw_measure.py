@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from gaussian_head.volumetric.train.data import (
+from gaussian_head_actor.volumetric.train.data import (
     CaptureDatasetPaths,
     CaptureSequence,
     SplitSpec,
@@ -13,7 +13,7 @@ from gaussian_head.volumetric.train.data import (
 
 def test_lip_measurements_follow_tissue_beyond_both_rows_of_teeth():
     cv = pytest.importorskip("cv2")
-    from gaussian_head.raw.measure_contours import MX, enamel_return
+    from gaussian_head_actor.raw.measure_contours import MX, enamel_return
 
     im = np.full((176, len(MX), 3), (169, 76, 85), "f")
     im[38:51] = [166, 143, 121]
@@ -32,7 +32,7 @@ def test_lip_measurements_follow_tissue_beyond_both_rows_of_teeth():
 
 def test_projected_lip_does_not_reverse_through_visible_teeth():
     pytest.importorskip("cv2")
-    from gaussian_head.raw.measure_contours import MOUTH, MX, mouth_prior, pairs
+    from gaussian_head_actor.raw.measure_contours import MOUTH, MX, mouth_prior, pairs
 
     q = np.zeros((478, 2))
     q[MOUTH[0], 0] = [56, 48, 44, 45, 50, 61, 80, 103, 125, 146, 160]
@@ -51,7 +51,7 @@ def test_projected_lip_does_not_reverse_through_visible_teeth():
 
 def test_motion_sign_and_correspondence():
     cv = pytest.importorskip("cv2")
-    from gaussian_head.raw.measure import pair
+    from gaussian_head_actor.raw.measure import pair
 
     rng = np.random.default_rng(37)
     img = cv.GaussianBlur(rng.integers(0, 256, (720, 720, 3), dtype=np.uint8), (5, 5), 1.2)
@@ -63,8 +63,8 @@ def test_motion_sign_and_correspondence():
 
 def test_capture_measurements_and_residual_row_order(tmp_path, monkeypatch):
     pytest.importorskip("cv2")
-    from gaussian_head.raw import measure
-    from gaussian_head.raw.measure_contours import LIDS, MOUTH, observations
+    from gaussian_head_actor.raw import measure
+    from gaussian_head_actor.raw.measure_contours import LIDS, MOUTH, observations
 
     root = tmp_path
     split = SplitSpec(segments=((0, 2), (2, 4)), blocks=(((1, 2),), ()), neutral_count=1, neutral_check=())

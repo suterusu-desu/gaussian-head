@@ -1,12 +1,12 @@
 # Architecture & Verification Contract
 
-This document specifies the coordinate conventions, mathematical deformation pipeline, volumetric 3DGS model, eye optics and whole-head checks implemented in `gaussian-head`.
+This document specifies the coordinate conventions, mathematical deformation pipeline, volumetric 3DGS model, eye optics and whole-head checks implemented in `gaussian-head-actor`.
 
 ## 1. Coordinate Frames & Anatomical Taxonomy
 
 ### Head-Local Capture Millimetres vs Raw `google/GNM` v4 Meters
 
-- **Capture-mm convention (used throughout `gaussian-head`):**
+- **Capture-mm convention (used throughout `gaussian-head-actor`):**
   - Units: millimetres (`mm`).
   - Axes: `+X` points toward the subject's left, `+Y` points downward toward the chin, and `-Z` points anteriorly out of the face (matching standard OpenCV pinhole camera conventions when looking along `+Z` from a frontal camera at negative `Z`).
   - Origin: `(0, mid_eye_y, head_z)` so eyes lie near `y ≈ 0 mm`, brows near `y ∈ [-29, 4] mm`, forehead above `y = -36 mm`, hairline near `y ≈ -56 mm`, and upper lip near `y ≈ +65 mm`.
@@ -74,7 +74,7 @@ This document specifies the coordinate conventions, mathematical deformation pip
 
 ## 4. Whole-Head Verification (`gaussian_head/verify.py`)
 
-`gaussian-head verify` fails closed (`exit 2`) unless every contract gate passes:
+`gaussian-head-actor verify` fails closed (`exit 2`) unless every contract gate passes:
 
 1. **Uncropped full-head multi-camera sweeps:** At least one frontal (`0°`) and two oblique (`-30°`, `+30°`) fixed cameras keeping crown, hairline, ears, and neck inside the frame.
 2. **Part-label-independent cranial-band motion gates (`audit_anatomical_band_motion`):** Evaluates max and p99 3D displacement (`mm`) and projected pixel displacement (`px`) across **every** splat inside the geometric cranial/hairline band regardless of `part_id` for BOTH pure eye blink (`cranial_blink_band`) AND blink on top of raised brows (`raised_brow_blink_band`; default limits: `<= 0.10 mm` and `<= 0.25 px`).
@@ -103,7 +103,7 @@ For full-scale (~725k-Gaussian) production reconstructions, `gaussian_head.volum
 
 ## 6. Project Manifest (`gaussian_head.json`)
 
-Supported format IDs: `gaussian-head.project/1` (canonical) and `workbench.gaussian-head/1` (compatible). All relative paths fail closed on traversal outside the project root and validate optional SHA-256 checkpoint digests.
+Supported format IDs: `gaussian-head.project/1` (canonical) and `workbench.gaussian-head-actor/1` (compatible). All relative paths fail closed on traversal outside the project root and validate optional SHA-256 checkpoint digests.
 
 ### Native Mode
 
@@ -143,4 +143,4 @@ Supported format IDs: `gaussian-head.project/1` (canonical) and `workbench.gauss
 
 ### External-Stage Adapter Mode
 
-Existing private volumetric 3DGS research bundles can register `mode: "external-stage"` locally so `gaussian-head inspect`, `gaussian-head verify`, and `gaussian-head studio` invoke them (including optional GPU lease wrappers and custom checkpoint arguments) without storing any private code or assets in this repository.
+Existing private volumetric 3DGS research bundles can register `mode: "external-stage"` locally so `gaussian-head-actor inspect`, `gaussian-head-actor verify`, and `gaussian-head-actor studio` invoke them (including optional GPU lease wrappers and custom checkpoint arguments) without storing any private code or assets in this repository.

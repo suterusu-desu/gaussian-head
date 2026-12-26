@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import sagittal as capture
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.parity import unmasked_band_displacement_audit
-from gaussian_head.volumetric.sagittal import CHANNELS, LIMITS, Sagittal
-from gaussian_head.volumetric.stage import VolumetricStage
+from gaussian_head_actor.raw import sagittal as capture
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.parity import unmasked_band_displacement_audit
+from gaussian_head_actor.volumetric.sagittal import CHANNELS, LIMITS, Sagittal
+from gaussian_head_actor.volumetric.stage import VolumetricStage
 
 
 def observations(angle=70., scale=1.):

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from gaussian_head.raw.surface_transfer import _limit, _subdivide, supported_displacement, transfer_surface
+from gaussian_head_actor.raw.surface_transfer import _limit, _subdivide, supported_displacement, transfer_surface
 
 
 def grid(side):
@@ -138,7 +138,7 @@ def test_depth_support_damps_only_contradicted_motion_near_the_guide():
 
 
 def test_requested_guide_survives_the_actual_skin_resampling_path():
-    from gaussian_head.volumetric.train.freespace import separate_hair_ears_and_resample_skin
+    from gaussian_head_actor.volumetric.train.freespace import separate_hair_ears_and_resample_skin
 
     # A camera sees a planar surface. All volumetric centres are 2 mm behind it.
     v, q = grid(15)

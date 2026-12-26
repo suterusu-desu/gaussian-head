@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.framing import registration_frame, sensor_intrinsics
-from gaussian_head.volumetric.train.backing import PhotographicBacking, paired_loss
+from gaussian_head_actor.raw.framing import registration_frame, sensor_intrinsics
+from gaussian_head_actor.volumetric.train.backing import PhotographicBacking, paired_loss
 
 
 def test_original_coverage_identifies_opaque_hair_with_exact_dark_match():

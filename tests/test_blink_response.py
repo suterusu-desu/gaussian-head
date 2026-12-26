@@ -5,13 +5,13 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.blink_response import (
+from gaussian_head_actor.volumetric.blink_response import (
     BlinkResponse,
     bind_blink_response,
     stroke,
 )
-from gaussian_head.volumetric.controls import _blink_follow_combine, curve
-from gaussian_head.volumetric.eyelids import Flow, LidField
+from gaussian_head_actor.volumetric.controls import _blink_follow_combine, curve
+from gaussian_head_actor.volumetric.eyelids import Flow, LidField
 
 
 def actions():

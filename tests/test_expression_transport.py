@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import eyelids
-from gaussian_head.volumetric.controls import VolumetricController
-from gaussian_head.volumetric.hooks import Canthus, protect_transport
-from gaussian_head.volumetric.oral_probes import OralProbes
+from gaussian_head_actor.raw import eyelids
+from gaussian_head_actor.volumetric.controls import VolumetricController
+from gaussian_head_actor.volumetric.hooks import Canthus, protect_transport
+from gaussian_head_actor.volumetric.oral_probes import OralProbes
 
 
 def _controls(path, **extra):

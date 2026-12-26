@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.lower import _controller, balance_opening, bank, lower_controls
-from gaussian_head.raw.lower_contact import Bite, Crown, body, measure
-from gaussian_head.volumetric.base_rig import RegionalMLP
-from gaussian_head.volumetric.response import Dental, Map, neighborhood
+from gaussian_head_actor.raw.lower import _controller, balance_opening, bank, lower_controls
+from gaussian_head_actor.raw.lower_contact import Bite, Crown, body, measure
+from gaussian_head_actor.volumetric.base_rig import RegionalMLP
+from gaussian_head_actor.volumetric.response import Dental, Map, neighborhood
 
 
 def _capture():

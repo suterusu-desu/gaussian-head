@@ -8,10 +8,10 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.mandible import strain
-from gaussian_head.raw.mandible.surface import fit_motion
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.mandible import Mandible
+from gaussian_head_actor.raw.mandible import strain
+from gaussian_head_actor.raw.mandible.surface import fit_motion
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.mandible import Mandible
 
 
 def fixture():

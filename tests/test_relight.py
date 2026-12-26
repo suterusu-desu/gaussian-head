@@ -8,9 +8,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from gaussian_head.volumetric.base_rig import quat_to_rotmat, rodrigues
-from gaussian_head.volumetric.relight import fit, frames, material, shading
-from gaussian_head.volumetric.relight.light import (
+from gaussian_head_actor.volumetric.base_rig import quat_to_rotmat, rodrigues
+from gaussian_head_actor.volumetric.relight import fit, frames, material, shading
+from gaussian_head_actor.volumetric.relight.light import (
     Lamp,
     Rays,
     Studio,
@@ -20,8 +20,8 @@ from gaussian_head.volumetric.relight.light import (
     look_at,
     studio_visibility,
 )
-from gaussian_head.volumetric.relight.material import Channels
-from gaussian_head.volumetric.relight.render import (
+from gaussian_head_actor.volumetric.relight.material import Channels
+from gaussian_head_actor.volumetric.relight.render import (
     Pose,
     colors_seen,
     core_disks,

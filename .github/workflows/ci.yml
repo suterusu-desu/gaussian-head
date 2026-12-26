@@ -12,22 +12,16 @@ jobs:
       CUDA_VISIBLE_DEVICES: "-1"
       QT_QPA_PLATFORM: offscreen
     steps:
-      - name: Checkout gaussian-head
+      - name: Checkout gaussian-head-actor
         uses: actions/checkout@v4
         with:
-          path: gaussian-head
+          path: gaussian-head-actor
 
       - name: Checkout gaussian-capture
         uses: actions/checkout@v4
         with:
           repository: suterusu-desu/gaussian-capture
           path: gaussian-capture
-
-      - name: Checkout gaussian-hair (optional hair/fiber extra)
-        uses: actions/checkout@v4
-        with:
-          repository: suterusu-desu/gaussian-hair
-          path: gaussian-hair
 
       - name: Install headless system libraries
         run: |
@@ -43,16 +37,16 @@ jobs:
         run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python --index-url https://download.pytorch.org/whl/cpu torch
-          uv pip install --python .venv/bin/python -e ./gaussian-capture -e ./gaussian-hair -e "./gaussian-head[dev,mesh,ui,review]"
+          uv pip install --python .venv/bin/python -e ./gaussian-capture -e "./gaussian-head-actor[dev,ui,review]"
 
       - name: Lint
-        working-directory: gaussian-head
-        run: uvx ruff check --select F821 gaussian_head tests
+        working-directory: gaussian-head-actor
+        run: uvx ruff check --select F821 gaussian_head_actor gaussian_head tests
 
       - name: Test
-        working-directory: gaussian-head
+        working-directory: gaussian-head-actor
         run: ../.venv/bin/python -m pytest -q
 
       - name: Build package
-        working-directory: gaussian-head
+        working-directory: gaussian-head-actor
         run: uv build --out-dir dist-ci

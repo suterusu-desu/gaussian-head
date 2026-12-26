@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric.train.angular import Observations, constrained_basis, mobile_indices, rows
-from gaussian_head.volumetric.train.data import SplitSpec
+from gaussian_head_actor.volumetric.train.angular import Observations, constrained_basis, mobile_indices, rows
+from gaussian_head_actor.volumetric.train.data import SplitSpec
 
 
 def test_only_restored_mobile_tissue():

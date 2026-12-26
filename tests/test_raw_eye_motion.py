@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw.eye_motion import MotionSamples, exposure_loss, temporal_pairs, validate_parent
+from gaussian_head_actor.raw.eye_motion import MotionSamples, exposure_loss, temporal_pairs, validate_parent
 
 
 def test_pairs_never_cross_takes_exclusions_or_invisible_poses():
@@ -38,7 +38,7 @@ def test_pairs_never_cross_takes_exclusions_or_invisible_poses():
 
 
 def test_closed_and_held_eyes_receive_complete_passes_without_glints():
-    from gaussian_head.raw.eye_motion import held_views
+    from gaussian_head_actor.raw.eye_motion import held_views
 
     seq = SimpleNamespace(
         split=SimpleNamespace(segments=[(0, 3)]),

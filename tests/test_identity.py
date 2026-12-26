@@ -5,8 +5,8 @@ import json
 import numpy as np
 import pytest
 
-from gaussian_head.raw import identity
-from gaussian_head.volumetric.train.data import SplitSpec
+from gaussian_head_actor.raw import identity
+from gaussian_head_actor.volumetric.train.data import SplitSpec
 
 CUTS = [(k, a, b) for k, (a, b) in enumerate(SplitSpec().segments, 1)]
 

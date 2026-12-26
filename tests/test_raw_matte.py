@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from gaussian_head.raw.prepare import BACKGROUND, matte
+from gaussian_head_actor.raw.prepare import BACKGROUND, matte
 
 
 def test_filled_head_preserves_forelock_pocket_sheen_and_enamel():

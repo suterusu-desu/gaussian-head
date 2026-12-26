@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gaussian-head"
-version = "0.6.0"
-description = "Controllable GNM v4 3D Gaussian and mesh heads built from multi-view video"
+name = "gaussian-head-actor"
+version = "0.7.0"
+description = "Constrained, relightable, animatable 3D Gaussian head actor bound onto a GNM v4 head"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
@@ -19,9 +19,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/suterusu-desu/gaussian-head"
-Repository = "https://github.com/suterusu-desu/gaussian-head"
-Issues = "https://github.com/suterusu-desu/gaussian-head/issues"
+Homepage = "https://github.com/suterusu-desu/gaussian-head-actor"
+Repository = "https://github.com/suterusu-desu/gaussian-head-actor"
+Issues = "https://github.com/suterusu-desu/gaussian-head-actor/issues"
 
 [project.optional-dependencies]
 cuda = [
@@ -43,15 +43,6 @@ gnm-fit = [
     "optax>=0.2",
     "scipy>=1.12",
 ]
-mesh = [
-    "embreex>=2.17",
-    "opencv-python-headless>=4.10",
-    "av>=14",
-    "OpenEXR>=3.3,<4",
-]
-hair = [
-    "gaussian-hair>=0.2",
-]
 dev = [
     "pytest>=8",
     "opencv-python-headless>=4.10",
@@ -59,14 +50,16 @@ dev = [
 ]
 
 [project.scripts]
-gaussian-head = "gaussian_head.cli:main"
+gaussian-head-actor = "gaussian_head_actor.cli:main"
+gaussian-head = "gaussian_head_actor.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["gaussian_head*"]
+include = ["gaussian_head_actor*", "gaussian_head*"]
 
 [tool.setuptools.package-data]
-"gaussian_head.volumetric.accel" = ["*.cu"]
-"gaussian_head.volumetric.oral_field" = ["*.cpp"]
+"gaussian_head_actor.volumetric.accel" = ["*.cu"]
+"gaussian_head_actor.volumetric.oral_field" = ["*.cpp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.raw import wet_lids, wet_light, wet_rest, wet_stroma
-from gaussian_head.raw.likeness_transport import Transport
-from gaussian_head.volumetric.base_rig import CORNEAL_APEX_INDEX
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.eyelids import Tension
-from gaussian_head.volumetric.loader import _attach_extensions
-from gaussian_head.volumetric.optics import (
+from gaussian_head_actor.raw import wet_lids, wet_light, wet_rest, wet_stroma
+from gaussian_head_actor.raw.likeness_transport import Transport
+from gaussian_head_actor.volumetric.base_rig import CORNEAL_APEX_INDEX
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.eyelids import Tension
+from gaussian_head_actor.volumetric.loader import _attach_extensions
+from gaussian_head_actor.volumetric.optics import (
     Beam,
     Incident,
     Prism,

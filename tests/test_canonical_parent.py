@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 import torch
 
-from gaussian_head.volumetric import AssetContext, base_rig
-from gaussian_head.volumetric.train.canonical_stage import seed_canonical
+from gaussian_head_actor.volumetric import AssetContext, base_rig
+from gaussian_head_actor.volumetric.train.canonical_stage import seed_canonical
 
 
 @pytest.fixture

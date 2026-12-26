@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from gaussian_head.raw import prediction
-from gaussian_head.raw.iris_pose import EYES, IrisGaze
-from gaussian_head.volumetric.base_rig import CORNEAL_APEX_INDEX
+from gaussian_head_actor.raw import prediction
+from gaussian_head_actor.raw.iris_pose import EYES, IrisGaze
+from gaussian_head_actor.volumetric.base_rig import CORNEAL_APEX_INDEX
 
 
 def _performance():

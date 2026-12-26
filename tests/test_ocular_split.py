@@ -12,12 +12,12 @@ import pytest
 from scipy import sparse
 import torch
 
-from gaussian_head.volumetric import optics
-from gaussian_head.volumetric.context import AssetContext
-from gaussian_head.volumetric.ocular import __main__ as cli
-from gaussian_head.volumetric.ocular import extract, photo, train
-from gaussian_head.volumetric.ocular.archive import read
-from gaussian_head.volumetric.ocular.basis import Layout, Sweep, visibility
+from gaussian_head_actor.volumetric import optics
+from gaussian_head_actor.volumetric.context import AssetContext
+from gaussian_head_actor.volumetric.ocular import __main__ as cli
+from gaussian_head_actor.volumetric.ocular import extract, photo, train
+from gaussian_head_actor.volumetric.ocular.archive import read
+from gaussian_head_actor.volumetric.ocular.basis import Layout, Sweep, visibility
 
 
 def fixture(tmp_path, monkeypatch):
@@ -164,7 +164,7 @@ def test_split_matches_single_process_and_excludes_reserved_rows(tmp_path, monke
     def run(argv, *, check):
         nonlocal active
         assert check and argv[:-1] == [
-            *wrapper, sys.executable, "-m", "gaussian_head.volumetric.ocular.extract", "--request"
+            *wrapper, sys.executable, "-m", "gaussian_head_actor.volumetric.ocular.extract", "--request"
         ]
         request = Path(argv[-1])
         plan = json.loads(request.read_text())

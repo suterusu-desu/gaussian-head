@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from gaussian_head.raw import specialize
-from gaussian_head.volumetric.context import AssetContext
+from gaussian_head_actor.raw import specialize
+from gaussian_head_actor.volumetric.context import AssetContext
 
 
 def test_camera_fit_and_portrait_inputs_in_specialist_receipt(tmp_path):

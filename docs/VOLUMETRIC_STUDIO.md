@@ -7,9 +7,9 @@ Open the retained volumetric actor in the native Qt viewer. It calls `Volumetric
 Install the `ui` and `cuda` extras in a CUDA-capable environment with the runtime's rasterizer and compiler dependencies. Keep actor files, captures and outputs in a private directory outside the repository.
 
 ~~~powershell
-gaussian-head volumetric-studio ../private/actor.json
-gaussian-head volumetric-studio ../private/actor.json --whole-head
-gaussian-head volumetric-studio ../private/actor.json --tracks ../private/capture.json --out ../private/stills
+gaussian-head-actor volumetric-studio ../private/actor.json
+gaussian-head-actor volumetric-studio ../private/actor.json --whole-head
+gaussian-head-actor volumetric-studio ../private/actor.json --tracks ../private/capture.json --out ../private/stills
 ~~~
 
 The first command runs the pose controls and six independent motion studies without opening any capture data. The second adds source comparisons. Choose `--size` from 720, 800, 960 (default), 1080, 1280, 1440, 1600 or 1920 for the square free-camera render. `--no-reuse` disables buffer reuse. `--no-live` disables the accelerated deformation kernels and reuse while keeping the CUDA graph.
@@ -59,7 +59,7 @@ A replay or training manifest can also serve as the track descriptor if it inclu
 ## Offscreen check
 
 ~~~powershell
-gaussian-head volumetric-studio ../private/actor.json --tracks ../private/capture.json --test --out ../private/window-check
+gaussian-head-actor volumetric-studio ../private/actor.json --tracks ../private/capture.json --test --out ../private/window-check
 ~~~
 
 This exercises the same render thread with real CUDA output, pose interpolation, independent eyes, orbit controls, held jaw, blink references, source selection, frame wrapping, camera detach and relock, difference panels and native export. Each enabled track receives a UI check. The command saves window snapshots in the chosen directory, including source comparisons. Use a fresh directory per run. The default output directory beside the runtime JSON is `studio-test` for tests and `stills` otherwise.
