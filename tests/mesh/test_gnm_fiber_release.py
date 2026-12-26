@@ -6,6 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+pytest.importorskip("gaussian_hair")
+
 from gaussian_head.mesh import fiber_release as release
 from gaussian_head.mesh.fiber_finish import read_control
 

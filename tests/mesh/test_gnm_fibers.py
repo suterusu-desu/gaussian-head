@@ -3,6 +3,8 @@
 import numpy as np
 import pytest
 
+pytest.importorskip("gaussian_hair")
+
 from gaussian_head.mesh.fibers import (
     archive,
     contact_intervals,
